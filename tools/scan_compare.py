@@ -47,7 +47,7 @@ sc.display.shading.light = "FLAT"
 sc.display.shading.color_type = "TEXTURE"
 sc.render.resolution_percentage = 100
 sc.world = bpy.data.worlds.new("w")
-sc.world.color = (1, 0, 1)
+sc.world.color = (0.55, 0.72, 0.9) if (room.get("ceiling") or {}).get("open") else (1, 0, 1)  # magenta = scan hole; open air: sky
 cam_d = bpy.data.cameras.new("cam")
 cam_d.clip_start = 0.05
 cam = bpy.data.objects.new("cam", cam_d)

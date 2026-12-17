@@ -293,6 +293,9 @@
             "cylinder",
             "cone",
             "sphere",
+            "cushion",
+            "drape",
+            "bedding",
             "lathe",
             "extrude"
           ],
@@ -305,7 +308,7 @@
           },
           "minItems": 3,
           "maxItems": 3,
-          "description": "centre (box, cylinder, cone, sphere) or base point (lathe, extrude)"
+          "description": "centre (box, cylinder, cone, sphere, cushion) or base point (lathe, extrude, drape; bedding: the centre of the mattress's underside, on the slats, platform, box spring or floor)"
         },
         "size": {
           "type": "array",
@@ -314,7 +317,7 @@
           },
           "minItems": 3,
           "maxItems": 3,
-          "description": "box: [w, d, h]"
+          "description": "box, cushion: [w, d, h]; bedding: the mattress [width, length, thickness]"
         },
         "r": {
           "type": "number",
@@ -348,6 +351,44 @@
           "minItems": 3,
           "maxItems": 3,
           "description": "sphere: stretch along x, y, z (an ellipsoid: a cushion, a pouf, a canopy)"
+        },
+        "puff": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "cushion: 0 a crisp box cushion, 1 a plump throw pillow whose faces bulge and meet at a seam (default 0.6); the thinnest side of `size` is the one that bulges"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "description": "drape: the line the cloth lies along, [[y, z], ...] from `at` (or [[x, z], ...] with `along: \"x\"`): a throw across a seat, over the arm and down its side; a tablecloth; a curtain (a made bed is the `bedding` shape)"
+        },
+        "along": {
+          "enum": [
+            "x",
+            "y"
+          ],
+          "description": "drape: the axis the path runs along (default y: `path` is [[y, z], ...] and the cloth's width runs along x; x: `path` is [[x, z], ...], width along y, e.g. over a sofa arm or down a bed's sides)"
+        },
+        "w": {
+          "type": "number",
+          "description": "drape: cloth width along x"
+        },
+        "ripple": {
+          "type": "number",
+          "description": "drape, bedding: fold depth in metres where the cloth hangs (drape default 0.012; bedding: from its style)"
+        },
+        "t": {
+          "type": "number",
+          "description": "drape: cloth thickness (default 0.008)"
         },
         "profile": {
           "type": "array",
@@ -392,7 +433,7 @@
         },
         "material": {
           "type": "string",
-          "description": "a name in the item's `materials`, or \"#rrggbb\"; default: the item's color"
+          "description": "a name in the item's `materials`, or \"#rrggbb\"; default: the item's color; bedding: the duvet or coverlet (fabric unless its kind says otherwise)"
         },
         "seg": {
           "type": "integer",
@@ -412,7 +453,79 @@
         "open": {
           "type": "boolean",
           "description": "cylinder, cone, lathe: leave the ends open (a lampshade, a tube)"
+        },
+        "style": {
+          "enum": [
+            "duvet",
+            "coverlet",
+            "tailored",
+            "quilt",
+            "rumpled",
+            "casual"
+          ],
+          "description": "bedding: duvet (default: a puffy duvet or comforter), coverlet (also tailored, quilt: thin and crisp, a flat drop), rumpled (also casual: deeper folds, folded back further, on a slant)"
+        },
+        "drop": {
+          "type": "number",
+          "minimum": 0,
+          "description": "bedding: how far the duvet hangs below the mattress top (default 0.25 duvet, 0.3 coverlet, 0.27 rumpled); 0 just covers the top (bunks, cribs, floor beds). Never hangs below `floor`"
+        },
+        "floor": {
+          "type": "number",
+          "description": "bedding: the height in the item's frame the cloth can't hang below (a platform wider than the mattress: its top; default 0, the floor)"
+        },
+        "foldBack": {
+          "type": "number",
+          "minimum": 0,
+          "description": "bedding: depth of the turned-down sheet band at the head, metres (default 0.35 duvet, 0.3 coverlet, 0.5 rumpled; 0 for none)"
+        },
+        "pillows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4,
+          "description": "bedding: pillows, sized for the mattress width (default 2; 1 is centred; 3 and 4 add accent pillows in front)"
+        },
+        "throw": {
+          "type": [
+            "boolean",
+            "string"
+          ],
+          "description": "bedding: a folded throw across the foot: true, or its material (a name in `materials` or \"#rrggbb\")"
+        },
+        "skirt": {
+          "type": [
+            "boolean",
+            "string"
+          ],
+          "description": "bedding: a pleated bedskirt from the mattress's underside to the floor (a bed on a box spring): true (the sheet's material) or its material"
+        },
+        "sheet": {
+          "type": "string",
+          "description": "bedding: material of the mattress, turned-down sheet and pillows"
+        },
+        "pillow": {
+          "type": "string",
+          "description": "bedding: material of the pillows (default `sheet`)"
+        },
+        "accent": {
+          "type": "string",
+          "description": "bedding: material of the accent pillows (default `pillow`)"
         }
+      },
+      "if": {
+        "properties": {
+          "shape": {
+            "const": "bedding"
+          }
+        },
+        "required": [
+          "shape"
+        ]
+      },
+      "then": {
+        "required": [
+          "size"
+        ]
       }
     }
   }

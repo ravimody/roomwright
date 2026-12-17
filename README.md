@@ -79,6 +79,7 @@ uv tool install git+https://github.com/ravimody/roomwright
 roomwright doctor                                    # checks this computer
 roomwright init my-home && cd my-home                # HOUSEHOLD.md (a short questionnaire) and AGENTS.md
 roomwright new-room living-room ~/Downloads/living-room.glb
+roomwright import ~/Downloads/Kitchen.roomwright.zip  # or a room capture package from a phone app (docs/PACKAGE.md)
 ```
 
 Then open `my-home` in your agent. The `AGENTS.md` that `init` writes points it at the docs: [QUICKSTART](docs/QUICKSTART.md) for the commands, [COOKBOOK](COOKBOOK.md) for how to do each step well, [DESIGN_GUIDE](docs/DESIGN_GUIDE.md) for clearances, light levels and sizes, and [ARCHITECTURE](ARCHITECTURE.md) for how it works.

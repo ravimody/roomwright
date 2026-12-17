@@ -2,7 +2,7 @@
 // Plan (x, y, z-up) maps to three.js as (x, z, -y).
 import * as THREE from "three";
 import { CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
-import { walls, doorSwing, fixturePoly, downstandPoly, bbox } from "./geom.js";
+import { walls, doorSwing, fixturePoly, downstandPoly, bbox, poolPoly } from "./geom.js";
 import { mat } from "./kit.js";
 
 export const P3 = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
@@ -25,8 +25,10 @@ export function buildRoom(room) {
   const H = room.wallHeight, T = room.wallThickness;
   const ws = walls(room.outline);
 
-  // floor
+  // floor (with a hole for each pool)
   const shape = new THREE.Shape(room.outline.map(([x, y]) => new THREE.Vector2(x, y)));
+  const pools = room.fixtures.filter((f) => f.kind === "pool" && (f.rect || f.poly));
+  for (const f of pools) shape.holes.push(new THREE.Path(poolPoly(f).map(([x, y]) => new THREE.Vector2(x, y))));
   const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat("#c9a27a", { roughness: 0.85 }));
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
@@ -65,6 +67,10 @@ export function buildRoom(room) {
       const ta = onSegment(win.a, w), tb = onSegment(win.b, w);
       if (ta !== null && tb !== null) openings.push({ t0: Math.min(ta, tb), t1: Math.max(ta, tb), z0: win.z0, z1: win.z1, kind: "window" });
     }
+    for (const pe of room.perimeter ?? []) { // railings, low walls, fences, hedges, open edges: no wall above them
+      const ta = onSegment(pe.a, w), tb = onSegment(pe.b, w);
+      if (ta !== null && tb !== null) openings.push({ t0: Math.min(ta, tb), t1: Math.max(ta, tb), z0: 0, z1: H, kind: "perimeter", pe });
+    }
     openings.sort((a, b) => a.t0 - b.t0);
     const piece = (t0, t1, z0, z1, material = wallMat, depth = T, inset = 0) => {
       if (t1 - t0 < 0.005 || z1 - z0 < 0.005) return;
@@ -78,9 +84,38 @@ export function buildRoom(room) {
     };
     let t = -extA;
     for (const o of openings) {
-      piece(t, o.t0, 0, H);
-      piece(o.t0, o.t1, 0, o.z0);
-      piece(o.t0, o.t1, o.z1, H);
+      if (o.kind === "perimeter") { // fills the corner when it reaches one (no wall stub there)
+        const t0 = o.t0 < 0.03 ? -extA : o.t0, t1 = o.t1 > w.len - 0.03 ? w.len + extB : o.t1;
+        piece(t, t0, 0, H);
+        const kind = o.pe.kind, h = o.pe.height ?? PERIMETER_HEIGHT[kind], depth = o.pe.depth ?? (kind === "hedge" ? 0.6 : T);
+        if (kind === "railing") {
+          piece(t0, t1, h - 0.05, h, mat(o.pe.hex ?? "#2e2e2c"), 0.08, 0.04 - depth / 2);
+          piece(t0, t1, 0.08, h - 0.05, mat(o.pe.hex ?? "#2e2e2c", { transparent: true, opacity: 0.3 }), 0.02, 0.01 - depth / 2);
+        } else if (kind === "glass") piece(t0, t1, 0, h, mat("#bcd9ea", { transparent: true, opacity: 0.45, roughness: 0.05 }), 0.02, 0.01 - depth / 2);
+        else if (kind !== "open") piece(t0, t1, 0, h, kind === "wall" && !o.pe.hex ? wallMat : mat(o.pe.hex ?? PERIMETER_HEX[kind], { roughness: 0.9 }), depth);
+        t = t1;
+        continue;
+      }
+      const stack = openings.filter((q) => q.kind !== "perimeter" && q.t0 < o.t1 - 1e-6 && q.t1 > o.t0 + 1e-6);
+      if (stack.length > 1) { // openings stacked one above another (a window over a door, two storeys): slice the run
+        if (o === stack[0]) {
+          piece(t, o.t0, 0, H);
+          const cuts = [...new Set(stack.flatMap((q) => [q.t0, q.t1]))].sort((x, y) => x - y);
+          for (let k = 0; k + 1 < cuts.length; k++) {
+            const [s0, s1] = [cuts[k], cuts[k + 1]];
+            let z = 0;
+            for (const q of stack.filter((q) => q.t0 < s1 - 1e-6 && q.t1 > s0 + 1e-6).sort((x, y) => x.z0 - y.z0)) {
+              piece(s0, s1, z, q.z0);
+              z = Math.max(z, q.z1);
+            }
+            piece(s0, s1, z, H);
+          }
+        }
+      } else {
+        piece(t, o.t0, 0, H);
+        piece(o.t0, o.t1, 0, o.z0);
+        piece(o.t0, o.t1, o.z1, H);
+      }
       if (o.kind === "window") piece(o.t0, o.t1, o.z0, o.z1, mat("#bcd9ea", { transparent: true, opacity: 0.45, roughness: 0.05 }), 0.02, -T / 2);
       if (o.kind === "door") {
         const style = o.d.style || "door";
@@ -89,7 +124,7 @@ export function buildRoom(room) {
           piece(o.t0, o.t1, 0, o.z1, mat("#bcd9ea", { transparent: true, opacity: 0.45, roughness: 0.05 }), 0.02, -T / 2);
         // style "opening": cased opening, left open
       }
-      t = o.t1;
+      t = Math.max(t, o.t1);
     }
     piece(t, w.len + extB, 0, H);
     const mid = [w.a[0] + (w.ux * w.len) / 2, w.a[1] + (w.uy * w.len) / 2];
@@ -123,23 +158,9 @@ export function buildRoom(room) {
     root.add(lb);
   }
 
-  // fixed wall fixtures
-  for (const f of room.fixtures) {
-    const [[fx0, fy0], , [fx1, fy1]] = fixturePoly(f);
-    const m = new THREE.Mesh(new THREE.BoxGeometry(fx1 - fx0, f.z1 - f.z0, fy1 - fy0), mat(f.color ?? "#1a1a1a", { roughness: 0.4 })); // same default as Blender
-    m.position.copy(P3((fx0 + fx1) / 2, (fy0 + fy1) / 2, (f.z0 + f.z1) / 2));
-    m.castShadow = true;
-    root.add(m);
-    if (f.conduitToFloor) {
-      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, f.z0), mat("#888"));
-      c.position.copy(P3((fx0 + fx1) / 2, (fy0 + fy1) / 2, f.z0 / 2));
-      root.add(c);
-    }
-    if (f.label === false) continue;
-    const lb = label(f.name);
-    lb.position.copy(P3((fx0 + fx1) / 2, (fy0 + fy1) / 2, f.z1 + 0.08));
-    root.add(lb);
-  }
+  // fixed wall fixtures (rebuilt by buildFixtures when a layout brings its own)
+  const fixtures = buildFixtures(room.fixtures);
+  root.add(fixtures);
 
   // ceiling: downstands hang from the top slab (3D), plus a floor-level height map (plan)
   const ceiling = new THREE.Group();
@@ -155,7 +176,9 @@ export function buildRoom(room) {
   for (const ds of room.ceiling.downstands) {
     const poly = downstandPoly(ds);
     const shape = new THREE.Shape(poly.map(([x, y]) => new THREE.Vector2(x, y)));
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: top - ds.z, bevelEnabled: false });
+    // under open sky a downstand is a cover (a roof, a pergola, a sail) of its own thickness, not a soffit up to the top
+    const thick = room.ceiling.open ? ds.thickness ?? { slats: 0.2, fabric: 0.02 }[ds.cover] ?? 0.15 : top - ds.z;
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false });
     if (ds.slope) {
       // drop the underside along the slope: shape-space z=0 is the underside
       const pos = geo.attributes.position, s = ds.slope, k = s.axis === "x" ? 0 : 1;
@@ -170,6 +193,12 @@ export function buildRoom(room) {
     m.rotation.x = -Math.PI / 2;
     m.position.y = ds.z;
     ceiling.add(m);
+    for (const [px, py] of room.ceiling.open ? ds.posts ?? [] : []) { // an open-air cover's posts
+      const ps = ds.postSize ?? 0.12, post = new THREE.Mesh(new THREE.BoxGeometry(ps, ds.z, ps), mat(ds.hex ?? "#8a6a4a"));
+      post.position.copy(P3(px, py, ds.z / 2));
+      post.castShadow = true;
+      ceiling.add(post);
+    }
     const [bx0, by0, bx1, by1] = bbox(poly);
     const text = ds.slope ? `${ds.name} ${ds.slope.zFrom.toFixed(2)}→${ds.slope.zTo.toFixed(2)} m` : `${ds.name} ${ds.z.toFixed(2)} m`;
     const lb = label(text, "lbl lbl-ceil");
@@ -193,5 +222,56 @@ export function buildRoom(room) {
   root.add(ceilingMap);
   root.add(ceiling);
 
-  return { root, wallGroups, ceiling, ceilingMap, grid, floor };
+  return { root, wallGroups, ceiling, ceilingMap, grid, floor, fixtures };
+}
+
+const PERIMETER_HEIGHT = { wall: 1.0, railing: 1.0, glass: 1.0, fence: 1.8, hedge: 1.5, open: 0 };
+const PERIMETER_HEX = { fence: "#7a5c40", hedge: "#3d5a2a" };
+
+// A pool: water a little below the deck, a basin under it and a coping round it.
+function buildPool(f, root) {
+  const pts = poolPoly(f).map(([x, y]) => new THREE.Vector2(x, y));
+  const flat = (shape, z, material) => {
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), material);
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = z;
+    root.add(m);
+  };
+  flat(new THREE.Shape(pts), -(f.depth ?? 1.4), mat(f.hex ?? "#a9dbe3"));
+  flat(new THREE.Shape(pts), -(f.waterLevel ?? 0.12), mat("#4fa3c7", { transparent: true, opacity: 0.6, roughness: 0.05 }));
+  const cw = f.coping ?? 0.3;
+  const [x0, y0, x1, y1] = bbox(poolPoly(f));
+  const ring = new THREE.Shape([[x0 - cw, y0 - cw], [x1 + cw, y0 - cw], [x1 + cw, y1 + cw], [x0 - cw, y1 + cw]].map(([x, y]) => new THREE.Vector2(x, y)));
+  ring.holes.push(new THREE.Path(pts));
+  if (cw > 0) flat(ring, 0.01, mat(f.copingHex ?? "#d9d3c5", { roughness: 0.8 }));
+  const lb = label(f.name ?? f.id);
+  lb.position.copy(P3((x0 + x1) / 2, (y0 + y1) / 2, 0.05));
+  root.add(lb);
+}
+
+// Wall fixtures (fireplaces, niches, art, panels) as simple boxes with labels, in one group; pools in the floor.
+export function buildFixtures(list) {
+  const root = new THREE.Group();
+  root.name = "fixtures";
+  for (const f of list) {
+    if (f.kind === "pool") {
+      if (f.rect || f.poly) buildPool(f, root);
+      continue;
+    }
+    const [[fx0, fy0], , [fx1, fy1]] = fixturePoly(f);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(fx1 - fx0, f.z1 - f.z0, fy1 - fy0), mat(f.color ?? "#1a1a1a", { roughness: 0.4 })); // same default as Blender
+    m.position.copy(P3((fx0 + fx1) / 2, (fy0 + fy1) / 2, (f.z0 + f.z1) / 2));
+    m.castShadow = true;
+    root.add(m);
+    if (f.conduitToFloor) {
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, f.z0), mat("#888"));
+      c.position.copy(P3((fx0 + fx1) / 2, (fy0 + fy1) / 2, f.z0 / 2));
+      root.add(c);
+    }
+    if (f.label === false) continue;
+    const lb = label(f.name);
+    lb.position.copy(P3((fx0 + fx1) / 2, (fy0 + fy1) / 2, f.z1 + 0.08));
+    root.add(lb);
+  }
+  return root;
 }

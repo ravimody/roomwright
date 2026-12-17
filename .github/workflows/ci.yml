@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: "20"
       - name: Lint
-        run: uvx ruff check tools server.py tests
+        run: uvx ruff check tools server.py tests roomwright
       - name: Tests (schemas, every room's data, layout checker, builder parity)
         run: uv run pytest -q
       - name: Validate every room

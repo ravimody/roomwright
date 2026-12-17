@@ -107,9 +107,10 @@ def build_room(room, coll, color_ceiling=False):
     glass_m = mat("glass", (0.7, 0.85, 0.95), 0.05)
 
     outline = room["outline"]
-    bm = bmesh.new()
-    bm.faces.new([bm.verts.new((x, y, 0)) for x, y in outline])
-    mesh_obj("floor", bm, floor_m, coll)
+    holes = [pool_poly(f) for f in room["fixtures"] if f.get("kind") == "pool"]
+    mesh_obj("floor", flat_with_holes(outline, holes, 0.0) if holes else _flat(outline), floor_m, coll)
+    is_open = bool(room["ceiling"].get("open"))
+    wall_top = room.get("wallHeight", top) if is_open else top  # open to the sky: house walls stop at their own height
 
     # walls: split each outline edge around doors/windows
     n = len(outline)
@@ -139,6 +140,10 @@ def build_room(room, coll, color_ceiling=False):
             ta, tb = on_edge(w["a"]), on_edge(w["b"])
             if ta is not None and tb is not None:
                 ops.append((min(ta, tb), max(ta, tb), w["z0"], w["z1"], "window", w))
+        for pe in room.get("perimeter", []):  # railings, low walls, fences, hedges, open edges: no wall above them
+            ta, tb = on_edge(pe["a"]), on_edge(pe["b"])
+            if ta is not None and tb is not None:
+                ops.append((min(ta, tb), max(ta, tb), 0, wall_top, "perimeter", pe))
         ops.sort(key=lambda o: o[0])
 
         def piece(t0, t1, z0, z1, m=wall_m, inset=0.0, depth=T):
@@ -165,17 +170,35 @@ def build_room(room, coll, color_ceiling=False):
                 piece(tt - 0.012, tt + 0.012, z0, z1, trim_m, mid - 0.015, 0.03)
             for k in range(1, rows):
                 zz = z0 + (z1 - z0) * k / rows
-                piece(t0, t1, zz - 0.012, zz + 0.012, trim_m, mid - 0.015, 0.03)
+                piece(t0, t1, zz - 0.012, zz + 0.012, trim_m, mid - 0.013, 0.026)  # a hair thinner than the uprights: no coplanar faces where they cross (they'd render black)
             for tt in (t0, t1 - 0.03):  # sash frame sides
                 piece(tt, tt + 0.03, z0, z1, trim_m, mid - 0.02, 0.04)
-            piece(t0, t1, z0, z0 + 0.04, trim_m, mid - 0.02, 0.04)
-            piece(t0, t1, z1 - 0.04, z1, trim_m, mid - 0.02, 0.04)
+            piece(t0, t1, z0, z0 + 0.04, trim_m, mid - 0.018, 0.036)  # rails a hair thinner than the sides (no coplanar corners)
+            piece(t0, t1, z1 - 0.04, z1, trim_m, mid - 0.018, 0.036)
 
-        t = -ext_a
-        for t0, t1, z0, z1, kind, obj in ops:
-            piece(t, t0, 0, top)
-            piece(t0, t1, 0, z0)
-            piece(t0, t1, z1, top)
+        def indoors(t0, t1, z0, z1):
+            # open to the sky, the walls with glass in them are a building's outside walls: a hint of the room behind
+            # each window or glazed door (floor, walls, ceiling: a dim box) instead of the sky showing through the house
+            zb = 0.0 if z0 < 1.2 else z0 - 0.9
+            zt = max(z1 + 0.35, zb + 2.4)
+            far, side = 2.2, 0.6
+            inner = mat("beyond_indoors", (0.5, 0.46, 0.41), 0.9)
+
+            def slab(ta, tb, da, db, za, zb_):
+                pa, pb = a + u * ta - nrm * da, a + u * tb - nrm * da
+                qa, qb = a + u * ta - nrm * db, a + u * tb - nrm * db
+                mesh_obj("beyond_indoors", prism([(pa.x, pa.y), (pb.x, pb.y), (qb.x, qb.y), (qa.x, qa.y)], za, zb_), inner, coll)
+
+            d0 = T + 0.002
+            slab(t0 - side, t1 + side, d0 + far, d0 + far + 0.1, zb, zt)  # back wall
+            slab(t0 - side - 0.1, t0 - side, d0, d0 + far + 0.1, zb, zt)  # side walls
+            slab(t1 + side, t1 + side + 0.1, d0, d0 + far + 0.1, zb, zt)
+            slab(t0 - side, t1 + side, d0, d0 + far, zb - 0.1, zb - 0.002 if zb > 0 else -0.012)  # floor
+            slab(t0 - side, t1 + side, d0, d0 + far, zt, zt + 0.1)  # ceiling
+
+        def opening(t0, t1, z0, z1, kind, obj):  # what fills one door or window: glass, sashes, a slab, casings
+            if is_open and (kind == "window" or obj.get("style") in ("glass", "sliding")):
+                indoors(t0, t1, z0, z1)
             if kind == "window":
                 piece(t0, t1, z0, z1, glass_m, T / 2, 0.01)
                 if obj.get("grid"):
@@ -185,14 +208,25 @@ def build_room(room, coll, color_ceiling=False):
             else:
                 style = obj.get("style", "door")
                 if style == "door":
+                    # closed slab at the far side of the wall, in a frame that lines the opening: jambs, head and a
+                    # threshold fill the wall thickness so no daylight leaks round the slab. Each lining piece runs
+                    # 3 mm into the wall and stops 2 mm short of either wall face (the head 3 mm); the slab's
+                    # edges sit 5 mm inside the lining: no coplanar faces (they render black)
+                    lin, e = 0.035, 0.003  # lining width (the visible reveal round the slab), overlap
                     piece(t0 + 0.03, t1 - 0.03, 0, z1 - 0.02, trim_m, T - 0.04, 0.04)
+                    piece(t0 - e, t0 + lin, 0, z1 + e, trim_m, 0.002, T - 0.004)  # jambs
+                    piece(t1 - lin, t1 + e, 0, z1 + e, trim_m, 0.002, T - 0.004)
+                    piece(t0 - e, t1 + e, z1 - 0.025, z1 + e, trim_m, 0.003, T - 0.006)  # head (1 mm inside the jambs' faces)
+                    piece(t0 - e, t1 + e, -0.02, 0.006, floor_m, -0.01, T + 0.008)  # threshold, just proud of the floor
                 elif style == "glass":  # glazed (French) doors: glass with sash frames and grilles
                     piece(t0, t1, 0, z1, glass_m, T / 2, 0.01)
                     mid_t = (t0 + t1) / 2
                     grilles(t0, mid_t, 0, z1, *obj.get("grid", (2, 5)))
                     grilles(mid_t, t1, 0, z1, *obj.get("grid", (2, 5)))
                 elif style == "opening" and obj.get("beyond", True):
-                    # cased opening: a hint of the next room (floor + back wall) so it isn't a void
+                    # cased opening: a hint of the next room (floor + back wall) so it isn't a void, and a floor
+                    # through the wall's thickness (else daylight leaks up through a strip the width of the wall)
+                    piece(t0, t1, -0.02, 0.0, floor_m, 0.0, T + 0.004)
                     p0 = a + u * t0 - nrm * (T + 0.002)
                     p1 = a + u * t1 - nrm * (T + 0.002)
                     far = room.get("beyondDepth", 1.6)
@@ -232,15 +266,59 @@ def build_room(room, coll, color_ceiling=False):
                 # style == "opening": cased opening, nothing in it
                 if casing:
                     case(t0, t1, 0, z1)
+
+        def wall_round(group):
+            # wall round openings stacked one above another (a door with a window over it, two storeys of windows):
+            # slice the run at every opening edge and fill the heights no opening covers
+            cuts = sorted({c for o in group for c in o[:2]})
+            for s0, s1 in itertools.pairwise(cuts):
+                spans = sorted((o[2], o[3]) for o in group if o[0] < s1 - 1e-6 and o[1] > s0 + 1e-6)
+                z = 0
+                for z0, z1 in spans:
+                    piece(s0, s1, z, z0)
+                    z = max(z, z1)
+                piece(s0, s1, z, wall_top)
+
+        groups = []  # openings whose runs overlap along the wall share one stretch of wall
+        for o in ops:
+            if groups and o[4] != "perimeter" and groups[-1][-1][4] != "perimeter" and o[0] < max(g[1] for g in groups[-1]) - 1e-6:
+                groups[-1].append(o)
+            else:
+                groups.append([o])
+        t = -ext_a
+        for group in groups:
+            if len(group) > 1:
+                piece(t, group[0][0], 0, wall_top)
+                wall_round(group)
+                for o in group:
+                    opening(*o)
+                t = max(o[1] for o in group)
+                continue
+            t0, t1, z0, z1, kind, obj = group[0]
+            if kind == "perimeter":  # an element that reaches a corner also fills the corner (no wall stub there)
+                t0 = -ext_a if t0 < 0.03 else t0
+                t1 = L + ext_b if t1 > L - 0.03 else t1
+                piece(t, t0, 0, wall_top)
+                build_perimeter(obj, t0, t1, piece, wall_m, glass_m, floor_m, T, i)
+                t = t1
+                continue
+            piece(t, t0, 0, wall_top)
+            piece(t0, t1, 0, z0)
+            piece(t0, t1, z1, wall_top)
+            opening(t0, t1, z0, z1, kind, obj)
             t = t1
-        piece(t, L + ext_b, 0, top)
+        piece(t, L + ext_b, 0, wall_top)
 
     # ceiling: slab at top + downstands hanging from it
     xs, ys = [p[0] for p in outline], [p[1] for p in outline]
-    top_m = mat("ceil_top", height_color(top), 0.9) if color_ceiling else ceil_m
-    mesh_obj("ceiling", box(min(xs) - T, min(ys) - T, top, max(xs) + T, max(ys) + T, top + 0.05), top_m, coll)
     labels = []
-    for ds in room["ceiling"]["downstands"]:
+    if is_open:  # open to the sky: no lid; downstands are covered parts (a roof, a pergola, a shade sail)
+        for ds in room["ceiling"]["downstands"]:
+            labels.append(build_cover(ds, coll, ceil_m, color_ceiling))
+    else:
+        top_m = mat("ceil_top", height_color(top), 0.9) if color_ceiling else ceil_m
+        mesh_obj("ceiling", box(min(xs) - T, min(ys) - T, top, max(xs) + T, max(ys) + T, top + 0.05), top_m, coll)
+    for ds in [] if is_open else room["ceiling"]["downstands"]:
         poly = ds.get("poly") or [(ds["rect"][0], ds["rect"][1]), (ds["rect"][2], ds["rect"][1]), (ds["rect"][2], ds["rect"][3]), (ds["rect"][0], ds["rect"][3])]
         sl = ds.get("slope")
         zc = (sl["zFrom"] + sl["zTo"]) / 2 if sl else ds["z"]
@@ -260,6 +338,9 @@ def build_room(room, coll, color_ceiling=False):
         labels.append((f"{tl['name']}  {top:.2f} m", (x, y, top - 0.01)))
 
     for f in room["fixtures"]:
+        if f.get("kind") == "pool":
+            build_pool(f, coll)
+            continue
         if f.get("kind") in FIXTURE_BUILDERS:
             build_on_wall(f, coll, trim_m)
             continue
@@ -277,6 +358,257 @@ def build_room(room, coll, color_ceiling=False):
         if f.get("screen") is not None and f["id"] in SCREENS_ON:
             add_screen(f, coll)
     return labels
+
+
+def _flat(poly, z=0.0):
+    bm = bmesh.new()
+    bm.faces.new([bm.verts.new((x, y, z)) for x, y in poly])
+    return bm
+
+
+def flat_with_holes(poly, holes, z):
+    """An upward-facing flat surface over a plan polygon with holes cut in it (a deck round a pool, the ground round a
+    patio)."""
+    from mathutils.geometry import tessellate_polygon
+
+    loops = [[(x, y, z) for x, y in poly]] + [[(x, y, z) for x, y in h] for h in holes]
+    flat = [p for lp in loops for p in lp]
+    bm = bmesh.new()
+    vs = [bm.verts.new(p) for p in flat]
+    for tri in tessellate_polygon(loops):
+        try:
+            f = bm.faces.new([vs[k] for k in tri])
+        except ValueError:  # a duplicate triangle
+            continue
+        f.normal_update()
+        if f.normal.z < 0:
+            f.normal_flip()
+    return bm
+
+
+def offset_poly(poly, d):
+    """A simple counter-clockwise polygon moved outward by d (inward for d < 0), with mitred corners."""
+    n = len(poly)
+    out = []
+    for k in range(n):
+        p0, p1, p2 = Vector((*poly[k - 1], 0)), Vector((*poly[k], 0)), Vector((*poly[(k + 1) % n], 0))
+        n1 = Vector(((p1 - p0).y, -(p1 - p0).x, 0)).normalized()  # outward normals of the edges either side
+        n2 = Vector(((p2 - p1).y, -(p2 - p1).x, 0)).normalized()
+        q = p1 + (n1 + n2) * (d / max(1 + n1.dot(n2), 0.2))
+        out.append((q.x, q.y))
+    return out
+
+
+def pool_poly(f):
+    """A pool fixture's water outline (`rect` or `poly`), counter-clockwise."""
+    if f.get("poly"):
+        pts = [tuple(p) for p in f["poly"]]
+        area2 = sum(pts[i - 1][0] * pts[i][1] - pts[i][0] * pts[i - 1][1] for i in range(len(pts)))
+        return pts if area2 > 0 else pts[::-1]
+    x0, y0, x1, y1 = f["rect"]
+    x0, x1, y0, y1 = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def hex_lin(hx):
+    """sRGB "#rrggbb" -> linear RGB."""
+    hx = hx.lstrip("#")
+    cs = [int(hx[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in cs)
+
+
+def water_mat():
+    """Pool water: clear and refracting (IOR 1.33) with a faint ripple, reflecting the sky; sun and sky reach the
+    basin through it (thin glass for shadow and diffuse rays, as for windows), so the basin isn't lit by caustics only."""
+    import blender_models
+
+    m = bpy.data.materials.get("pool_water")
+    if m:
+        return m
+    m = mat("pool_water", (0.8, 0.95, 0.96), 0.02)
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    b.inputs["Transmission Weight"].default_value = 1.0
+    b.inputs["IOR"].default_value = 1.333
+    noise = nt.nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = 2.2
+    noise.inputs["Detail"].default_value = 4
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.05
+    nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+    blender_models.thin_glass(m)
+    return m
+
+
+def build_pool(f, coll):
+    """A pool recessed into the floor (fixture `kind: pool`): a tiled basin `depth` deep, the water `waterLevel` below
+    the deck, and a stone coping `coping` wide round the edge, overhanging the water by 2 cm. build_room cuts the hole
+    in the floor."""
+    poly = pool_poly(f)
+    D, cw, wl = f.get("depth", 1.4), f.get("coping", 0.3), f.get("waterLevel", 0.12)
+    tile = mat(f"pool_tile_{f['id']}", hex_lin(f.get("hex", "#a9dbe3")), 0.25)
+    bm = bmesh.new()  # the basin: floor and walls, faces pointing into the pool
+    top = [bm.verts.new((x, y, 0.0)) for x, y in poly]
+    bot = [bm.verts.new((x, y, -D)) for x, y in poly]
+    bm.faces.new(bot)
+    for k in range(len(poly)):
+        j = (k + 1) % len(poly)
+        bm.faces.new([top[k], top[j], bot[j], bot[k]])
+    bm.normal_update()
+    mesh_obj(f"{f['id']}_basin", bm, tile, coll)
+    mesh_obj(f"{f['id']}_water", _flat(offset_poly(poly, -0.002), -wl), water_mat(), coll)
+    if cw > 0:
+        stone = mat(f"pool_coping_{f['id']}", hex_lin(f.get("copingHex", "#d9d3c5")), 0.6)
+        inner, outer = offset_poly(poly, -0.02), offset_poly(poly, cw)
+        bm = flat_with_holes(outer, [inner], 0.035)
+        for ring, out in ((outer, True), (inner, False)):  # the outer edge faces out, the inner one faces the water
+            vt = [bm.verts.new((x, y, 0.035)) for x, y in ring]
+            vb = [bm.verts.new((x, y, -0.005)) for x, y in ring]
+            for k in range(len(ring)):
+                j = (k + 1) % len(ring)
+                bm.faces.new([vb[k], vb[j], vt[j], vt[k]] if out else [vt[k], vt[j], vb[j], vb[k]])
+        bm.normal_update()
+        mesh_obj(f"{f['id']}_coping", bm, stone, coll)
+
+
+PERIMETER_HEIGHT = {"wall": 1.0, "railing": 1.0, "glass": 1.0, "fence": 1.8, "hedge": 1.5, "open": 0.0}
+
+
+def foliage_mat(name, rgb):
+    """A clipped hedge: green with leafy colour variation and a coarse bump."""
+    m = bpy.data.materials.get(name)
+    if m:
+        return m
+    m = mat(name, rgb, 0.85)
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    noise = nt.nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = 28
+    noise.inputs["Detail"].default_value = 6
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].color = (*[c * 0.45 for c in rgb], 1)
+    ramp.color_ramp.elements[1].color = (*[min(1, c * 1.5) for c in rgb], 1)
+    nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.6
+    nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+    return m
+
+
+def build_perimeter(pe, t0, t1, piece, wall_m, glass_m, floor_m, T, edge):
+    """A low or see-through element along an outline edge (room.json `perimeter`), in the wall band outside the
+    outline. piece(t0, t1, z0, z1, material, inset, depth) draws a box along the edge (inset: outward offset from the
+    outline; depth: its thickness outward)."""
+    kind = pe["kind"]
+    h = pe.get("height", PERIMETER_HEIGHT[kind])
+    depth = pe.get("depth", 0.6 if kind == "hedge" else T)
+    c = depth / 2  # the element's centre line in the band
+    piece(t0, t1, -0.06, -0.001, floor_m, 0.0, depth)  # the floor carries on under it (a deck's edge, a kerb)
+    if kind == "open":
+        return
+    tilt = 0.001 * (edge % 2)  # rails meeting at a corner sit a hair apart (coplanar faces render black)
+    if kind == "wall":
+        piece(t0, t1, 0, h, mat(f"perimeter_{pe['hex']}", hex_lin(pe["hex"]), 0.85) if pe.get("hex") else wall_m, 0.0, depth)
+    elif kind == "hedge":
+        hx = pe.get("hex", "#3d5a2a")
+        piece(t0, t1, 0, h, foliage_mat(f"hedge_{hx}", hex_lin(hx)), 0.0, depth)
+    elif kind == "fence":
+        hx = pe.get("hex", "#7a5c40")
+        wood = mat(f"fence_{hx}", hex_lin(hx), 0.75)
+        bw, gap = 0.14, 0.012  # a privacy fence: boards on a closed backing (no sky between them), joints in shadow
+        piece(t0, t1, 0.02, h - 0.004, wood, c - 0.002, 0.012)
+        k = t0
+        while k < t1 - 0.02:
+            piece(k, min(k + bw, t1), 0.02, h, wood, c - 0.01, 0.0075)
+            k += bw + gap
+        for z in (0.3, h - 0.3):  # rails on the outside face
+            piece(t0, t1, z - 0.045, z + 0.045, wood, c + 0.012, 0.035)
+    elif kind == "glass":
+        piece(t0, t1, 0, 0.09 + tilt, mat("balustrade_channel", (0.32, 0.32, 0.31), 0.35), c - 0.03, 0.06)
+        piece(t0 + 0.004, t1 - 0.004, 0.06, h, glass_m, c - 0.006, 0.012)
+    elif kind == "railing":
+        hx = pe.get("hex", "#2e2e2c")
+        metal = mat(f"railing_{hx}", hex_lin(hx), 0.45)
+        L = t1 - t0
+        nposts = max(1, math.ceil(L / 1.6))
+        posts = [t0 + 0.035 + (L - 0.07) * q / nposts for q in range(nposts + 1)]
+        for tp in posts:
+            piece(tp - 0.03, tp + 0.03, 0, h - 0.04, metal, c - 0.03, 0.06)
+        piece(t0, t1, h - 0.05 + tilt, h + tilt, metal, c - 0.04, 0.08)  # top rail
+        piece(t0, t1, 0.08 + tilt, 0.12 + tilt, metal, c - 0.02, 0.04)  # bottom rail
+        k = t0 + 0.11
+        while k < t1 - 0.06:
+            if all(abs(k - tp) > 0.06 for tp in posts):
+                piece(k - 0.009, k + 0.009, 0.12, h - 0.05, metal, c - 0.009, 0.018)
+            k += 0.12
+
+
+def _slab(poly, zb, thk):
+    """A slab over a plan polygon, its underside at zb(x, y), thk thick."""
+    bm = bmesh.new()
+    bot = [bm.verts.new((x, y, zb(x, y))) for x, y in poly]
+    top = [bm.verts.new((x, y, zb(x, y) + thk)) for x, y in poly]
+    bm.faces.new(list(reversed(bot)))
+    bm.faces.new(top)
+    for k in range(len(poly)):
+        j = (k + 1) % len(poly)
+        bm.faces.new([bot[k], bot[j], top[j], top[k]])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+COVER_HEX = {"solid": None, "slats": "#8a6a4a", "fabric": "#e9e3d6"}  # solid: the room's ceiling material
+
+
+def build_cover(ds, coll, ceil_m, color_ceiling=False):
+    """A covered part of an open-air space (a ceiling downstand under `"open": true`): `cover` solid (a roof slab),
+    slats (a pergola: beams round the edge, slats across them) or fabric (a shade sail or awning), its underside at
+    `z` (or sloped), on `posts`. Returns its label for the compare views."""
+    poly = ds.get("poly") or [(ds["rect"][0], ds["rect"][1]), (ds["rect"][2], ds["rect"][1]), (ds["rect"][2], ds["rect"][3]), (ds["rect"][0], ds["rect"][3])]
+    sl = ds.get("slope")
+
+    def zb(x, y):
+        if not sl:
+            return ds["z"]
+        t = min(max(x if sl["axis"] == "x" else y, sl["from"]), sl["to"])
+        return sl["zFrom"] + (sl["zTo"] - sl["zFrom"]) * (t - sl["from"]) / (sl["to"] - sl["from"])
+
+    kind = ds.get("cover", "solid")
+    hx = ds.get("hex", COVER_HEX[kind])
+    zc = (sl["zFrom"] + sl["zTo"]) / 2 if sl else ds["z"]
+    if color_ceiling:
+        m = mat(f"ceil_{ds['name']}", height_color(zc), 0.9)
+    elif hx:
+        m = mat(f"cover_{hx}", hex_lin(hx), 0.9 if kind == "fabric" else 0.7)
+    else:
+        m = ceil_m
+    xs, ys = [p[0] for p in poly], [p[1] for p in poly]
+    x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+    if kind == "slats":
+        thk, bw = ds.get("thickness", 0.2), 0.08
+        for bx0, by0, bx1, by1 in ((x0, y0, x1, y0 + bw), (x0, y1 - bw, x1, y1), (x0, y0 + bw, x0 + bw, y1 - bw), (x1 - bw, y0 + bw, x1, y1 - bw)):
+            mesh_obj(f"cover_{ds['name']}", _slab([(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)], zb, thk), m, coll)
+        axis = ds.get("slatAxis") or ("x" if x1 - x0 >= y1 - y0 else "y")
+        sp = ds.get("spacing", 0.3)
+        lo, hi = (y0, y1) if axis == "x" else (x0, x1)
+        k = lo + sp / 2
+        while k < hi - 0.02:
+            if axis == "x":
+                r = [(x0 - 0.05, k - 0.0225), (x1 + 0.05, k - 0.0225), (x1 + 0.05, k + 0.0225), (x0 - 0.05, k + 0.0225)]
+            else:
+                r = [(k - 0.0225, y0 - 0.05), (k + 0.0225, y0 - 0.05), (k + 0.0225, y1 + 0.05), (k - 0.0225, y1 + 0.05)]
+            mesh_obj(f"cover_{ds['name']}", _slab(r, lambda x, y: zb(x, y) + thk - 0.004, 0.12), m, coll)
+            k += sp
+    else:
+        mesh_obj(f"cover_{ds['name']}", _slab(poly, zb, ds.get("thickness", 0.15 if kind == "solid" else 0.01)), m, coll)
+    ps = ds.get("postSize", 0.12)
+    for px, py in ds.get("posts", []):
+        mesh_obj(f"cover_{ds['name']}_post", box(px - ps / 2, py - ps / 2, 0, px + ps / 2, py + ps / 2, zb(px, py) + 0.01), m, coll)
+    text = f"{ds['name']}  {sl['zFrom']:.2f}->{sl['zTo']:.2f} m (slanted)" if sl else f"{ds['name']}  {ds['z']:.2f} m"
+    return text, (sum(xs) / len(xs), sum(ys) / len(ys), zc - 0.01)
 
 
 SCREENS_ON = set()  # fixture ids whose `screen` is lit (a TV left on); set per scene by render_photoreal ("screens")
@@ -368,9 +700,11 @@ def _xz_prism(pts, y0, y1):
 
 def fx_fireplace(f, coll, white):
     """Painted surround with a black firebox, mantel shelf, stone hearth. `insert`: "none" (default: an empty firebox, e.g. a
-    decorative or painted-out fireplace), "wood" (open firebox with wood logs) or "gas" (black frame, louvre and glass
-    in front of ceramic logs). The fire's light: `fire` {lumens, kelvin}; defaults (photometry.DEFAULT_FIRE,
-    listed as ASSUMED): a gas insert gives little light, an open wood fire much more."""
+    decorative or painted-out fireplace), "wood" (open firebox with wood logs), "gas" (black frame, louvre and glass
+    in front of ceramic logs) or "electric" (the same look; a flame-effect insert, often in a plug-in mantel). The fire's
+    light: `fire` {lumens, kelvin}; defaults (photometry.DEFAULT_FIRE, listed as ASSUMED): an electric flame effect and a
+    gas insert give little light, an open wood fire much more. `hearthDepth: 0` leaves out the stone hearth (a mantel
+    that stands on the floor)."""
     Y, D, x0, x1, z1 = f["y"], f["depth"], f["x0"], f["x1"], f["z1"]
     insert = f.get("insert", "none")
     yf = Y - D
@@ -388,7 +722,8 @@ def fx_fireplace(f, coll, white):
     for sx in (-1, 1):  # firebox inner cheeks
         mesh_obj("firebox", box(cx + sx * fw / 2 - (0.01 if sx > 0 else 0), yf + 0.02, fz0, cx + sx * fw / 2 + (0.01 if sx < 0 else 0), Y - 0.012, fz1), charcoal, coll)
     fr = 0.045
-    if insert == "gas":
+    framed = insert in ("gas", "electric")  # a metal insert with glass in front of ceramic logs
+    if framed:
         mesh_obj("insert_frame", box(cx - fw / 2, yf - 0.006, fz0, cx - fw / 2 + fr, yf + 0.01, fz1), frame, coll)
         mesh_obj("insert_frame", box(cx + fw / 2 - fr, yf - 0.006, fz0, cx + fw / 2, yf + 0.01, fz1), frame, coll)
         mesh_obj("insert_frame", box(cx - fw / 2, yf - 0.006, fz1 - fr, cx + fw / 2, yf + 0.01, fz1), frame, coll)
@@ -397,9 +732,10 @@ def fx_fireplace(f, coll, white):
         mesh_obj("mantel", box(x0 - 0.08, yf - 0.1, z1 - 0.06, x1 + 0.08, Y - 0.001, z1), white, coll)
         for zz in (fz1 + 0.06, fz1 + 0.24):  # frieze moulding lines
             mesh_obj("frieze", box(cx - fw / 2 - 0.05, yf - 0.012, zz, cx + fw / 2 + 0.05, yf, zz + 0.025), white, coll)
-        mesh_obj("hearth", box(x0 - 0.05, yf - f.get("hearthDepth", 0.45), 0, x1 + 0.05, yf + 0.002, 0.025), stone, coll)
+        if f.get("hearthDepth", 0.45) > 0:
+            mesh_obj("hearth", box(x0 - 0.05, yf - f.get("hearthDepth", 0.45), 0, x1 + 0.05, yf + 0.002, 0.025), stone, coll)
         return
-    logm = mat("ceramic_log", (0.16, 0.1, 0.06), 0.9) if insert == "gas" else mat("wood_log", (0.2, 0.12, 0.06), 0.95)
+    logm = mat("ceramic_log", (0.16, 0.1, 0.06), 0.9) if framed else mat("wood_log", (0.2, 0.12, 0.06), 0.95)
     for k, (dx, ang, rr) in enumerate(((-0.12, 0.25, 0.045), (0.14, -0.2, 0.042), (0.0, 0.05, 0.04))):
         bm = bmesh.new()
         bmesh.ops.create_cone(bm, cap_ends=True, segments=12, radius1=rr, radius2=rr * 0.9, depth=fw * 0.55)
@@ -439,7 +775,7 @@ def fx_fireplace(f, coll, white):
         flo.location = (cx, yf - 0.05, fz0 + 0.3)
         flo.visible_camera = flo.visible_glossy = False
         coll.objects.link(flo)
-    if insert == "gas":
+    if framed:
         glass = mat("insert_glass", (0.2, 0.2, 0.2), 0.05)
         mesh_obj("insert_glass", box(cx - fw / 2 + fr, yf + 0.004, fz0 + 0.06, cx + fw / 2 - fr, yf + 0.006, fz1 - fr), glass, coll)
         if glass.node_tree:
@@ -449,7 +785,8 @@ def fx_fireplace(f, coll, white):
     mesh_obj("mantel", box(x0 - 0.08, yf - 0.1, z1 - 0.06, x1 + 0.08, Y - 0.001, z1), white, coll)
     for zz in (fz1 + 0.06, fz1 + 0.24):  # frieze moulding lines
         mesh_obj("frieze", box(cx - fw / 2 - 0.05, yf - 0.012, zz, cx + fw / 2 + 0.05, yf, zz + 0.025), white, coll)
-    mesh_obj("hearth", box(x0 - 0.05, yf - f.get("hearthDepth", 0.45), 0, x1 + 0.05, yf + 0.002, 0.025), stone, coll)
+    if f.get("hearthDepth", 0.45) > 0:
+        mesh_obj("hearth", box(x0 - 0.05, yf - f.get("hearthDepth", 0.45), 0, x1 + 0.05, yf + 0.002, 0.025), stone, coll)
 
 
 def fx_panel(f, coll, white):
@@ -532,7 +869,8 @@ def fx_shelves(f, coll, white):
 
 
 def fx_art(f, coll, white):
-    """Framed art on a north-facing wall face, with an optional picture light (lit in accent scenes)."""
+    """Framed art on a north-facing wall face, with an optional picture light (lit in accent scenes). `image`: a picture
+    file (from the room folder) stretched over the canvas, else a generic painted landscape; `mat`: the border (m)."""
     Y, x0, x1, z0, z1 = f["y"], f["x0"], f["x1"], f["z0"], f["z1"]
     fr = mat("art_frame", (0.18, 0.12, 0.06), 0.4)
     mesh_obj("art_frame", box(x0, Y - 0.04, z0, x1, Y - 0.005, z1), fr, coll)
@@ -541,18 +879,36 @@ def fx_art(f, coll, white):
     nt = canvas.node_tree
     bsdf = nt.nodes["Principled BSDF"]
     bsdf.inputs["Roughness"].default_value = 0.8
-    noise = nt.nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = 3.0
-    noise.inputs["Detail"].default_value = 6
-    ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = (0.12, 0.2, 0.12, 1)  # landscape-ish greens and sky
-    ramp.color_ramp.elements[1].color = (0.55, 0.62, 0.68, 1)
-    e = ramp.color_ramp.elements.new(0.5)
-    e.color = (0.45, 0.35, 0.18, 1)
-    nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
-    nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
-    m = 0.05
+    m = f.get("mat", 0.05)  # frame + mat border around the picture
     mesh_obj("art_canvas", box(x0 + m, Y - 0.045, z0 + m, x1 - m, Y - 0.04, z1 - m), canvas, coll)
+    if f.get("image") and not nt.nodes.get("art_image"):  # the picture itself (a photo of the art, or a mock-up)
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.name = "art_image"
+        tex.image = bpy.data.images.load(str(roomframe.require_file(ROOM / f["image"], "art image")))
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        mp = nt.nodes.new("ShaderNodeMapping")  # object coords (metres) -> 0..1 across the canvas face (x, z)
+        mp.vector_type = "TEXTURE"
+        mp.inputs["Location"].default_value = (x0 + m, 0, z0 + m)
+        mp.inputs["Scale"].default_value = (x1 - x0 - 2 * m, 1, z1 - z0 - 2 * m)
+        sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+        comb = nt.nodes.new("ShaderNodeCombineXYZ")
+        nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+        nt.links.new(mp.outputs["Vector"], sep.inputs["Vector"])
+        nt.links.new(sep.outputs["X"], comb.inputs["X"])
+        nt.links.new(sep.outputs["Z"], comb.inputs["Y"])
+        nt.links.new(comb.outputs["Vector"], tex.inputs["Vector"])
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    elif not f.get("image"):
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = 3.0
+        noise.inputs["Detail"].default_value = 6
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        ramp.color_ramp.elements[0].color = (0.12, 0.2, 0.12, 1)  # landscape-ish greens and sky
+        ramp.color_ramp.elements[1].color = (0.55, 0.62, 0.68, 1)
+        e = ramp.color_ramp.elements.new(0.5)
+        e.color = (0.45, 0.35, 0.18, 1)
+        nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+        nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
     if f.get("pictureLight"):
         brass = mat("picture_light_brass", (0.6, 0.45, 0.22), 0.3)
         cxm = (x0 + x1) / 2

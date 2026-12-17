@@ -344,6 +344,7 @@ def main():
     disp = Display(tmp)
     erode_px = a.erode or max(2, round(a.width / 100))
     results = {}
+    tint0 = sc.view_settings.white_balance_tint  # the render's own tint (fits change the scene's while they search)
 
     for spec in a.cameras:
         name, _, photo_path = spec.partition("=")
@@ -356,7 +357,7 @@ def main():
         sc.render.resolution_x, sc.render.resolution_y = W, H
         rp.aim(cam, name)
         e0, wb0, _ = rp.expose(cam, name)  # the scene's exposure and white balance for this view (auto, photo or fixed)
-        start = (e0, wb0, sc.view_settings.white_balance_tint)
+        start = (e0, wb0, tint0)
         P = render_passes(tmp, name)
         photo_s = photo.resize((W, H), Image.LANCZOS)
         photo_lin = srgb_to_lin(np.asarray(photo_s, np.float64) / 255)

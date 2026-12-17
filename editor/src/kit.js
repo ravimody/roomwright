@@ -6,6 +6,7 @@
 // depth along Z, front facing +Z.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { bedding, defaultHex, materialRefs } from "./bedding.js";
 const matCache = new Map();
 
 export function mat(color, opts = {}) {
@@ -149,6 +150,65 @@ export function partMaterial(s, ref) {
   }
 }
 
+// Soft goods, shared with tools/blender_models.py (cushion_point, drape_points): keep the maths in step.
+function cushionPoint([vx, vy, vz], size, puff = 0.6) {
+  const pf = Math.min(Math.max(puff, 0), 1), e1 = 0.2 + 0.8 * pf, e2 = 0.2 + 0.3 * pf;
+  const v = [vx, vy, vz], thin = [0, 1, 2].reduce((m, i) => (size[i] < size[m] ? i : m), 0);
+  const [a, b] = [0, 1, 2].filter((i) => i !== thin);
+  const va = Math.abs(v[a]), vb = Math.abs(v[b]), vt = Math.abs(v[thin]);
+  const f = va || vb || vt ? (va ** (2 / e2) + vb ** (2 / e2)) ** (e2 / e1) + vt ** (2 / e1) : 1;
+  const t = f ** (-e1 / 2);
+  return v.map((c, i) => (c * t * size[i]) / 2);
+}
+
+function drapePoints(path, w, ripple = 0.012, step = 0.02) {
+  const seg = path.slice(1).map((q, i) => Math.hypot(q[0] - path[i][0], q[1] - path[i][1]));
+  const total = seg.reduce((x, y) => x + y, 0) || 1e-6, n = Math.max(2, Math.floor(total / step) + 1);
+  const samples = [];
+  for (let k = 0; k < n; k++) {
+    let s = (total * k) / (n - 1), i = 0;
+    while (i < seg.length - 1 && s > seg[i]) s -= seg[i++];
+    const [y0, z0] = path[i], [y1, z1] = path[i + 1], L = seg[i] || 1, u = seg[i] ? s / seg[i] : 0;
+    samples.push([y0 + (y1 - y0) * u, z0 + (z1 - z0) * u, (y1 - y0) / L, (z1 - z0) / L]);
+  }
+  const cols = Math.max(2, Math.floor(w / step) + 1), rows = [];
+  for (let c = 0; c < cols; c++) {
+    const x = -w / 2 + (w * c) / (cols - 1);
+    const fold = 0.6 * Math.sin((2 * Math.PI * x) / 0.31 + 0.7) + 0.4 * Math.sin((2 * Math.PI * x) / 0.13 + 2.1);
+    rows.push(samples.map(([y, z, ty, tz]) => {
+      const amp = ripple * (0.08 + 0.92 * Math.abs(tz));
+      return [x, y - tz * fold * amp, z + ty * fold * amp];
+    }));
+  }
+  return rows;
+}
+
+function cushionGeometry(p) {
+  const seg = p.seg ?? 32, g = new THREE.SphereGeometry(1, seg, Math.max(seg / 2, 8)), pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const [x, y, z] = cushionPoint([pos.getX(i), -pos.getZ(i), pos.getY(i)], p.size, p.puff); // three -> item frame
+    pos.setXYZ(i, x, z, -y);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function drapeGeometry(p, sx, sy) {
+  const rows = drapePoints(p.path, p.w, p.ripple), cols = rows.length, n = rows[0].length, verts = [], idx = [];
+  const across = p.along === "x"; // path runs along x ([x, z] pairs), the cloth's width along y
+  for (const row of rows) for (const [x, y, z] of row) verts.push((across ? y : x) * sx, z, -(across ? x : y) * sy);
+  for (let c = 0; c < cols - 1; c++)
+    for (let k = 0; k < n - 1; k++) {
+      const a = c * n + k, b = (c + 1) * n + k;
+      idx.push(a, b, b + 1, a, b + 1, a + 1);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 function addPart(g, p, material, sx, sy) {
   const [ax, ay, az] = p.at ?? [0, 0, 0];
   const x = ax * sx, y = ay * sy;
@@ -163,13 +223,15 @@ function addPart(g, p, material, sx, sy) {
     geom = new THREE.CylinderGeometry(Math.max(r1, 1e-4), Math.max(r0, 1e-4), p.h, seg, 1, !!p.open);
     base = { x: q("z", Math.PI / 2), y: q("x", Math.PI / 2), z: new THREE.Quaternion() }[p.axis ?? "z"];
   } else if (shape === "sphere") geom = new THREE.SphereGeometry(p.r, seg, Math.max(seg / 2, 4));
+  else if (shape === "cushion") geom = cushionGeometry(p);
+  else if (shape === "drape") geom = drapeGeometry(p, sx, sy);
   else if (shape === "lathe") geom = new THREE.LatheGeometry(p.profile.map(([r, z]) => new THREE.Vector2(Math.max(r, 0.001), z)), seg);
   else if (shape === "extrude") {
     const sh = new THREE.Shape(p.points.map(([px, py]) => new THREE.Vector2(px * sx, py * sy)));
     geom = new THREE.ExtrudeGeometry(sh, { depth: p.h, bevelEnabled: false });
     base = q("x", -Math.PI / 2); // shape (x, y) lies in the plan, extruded up
   } else return null;
-  if (p.open && material.side !== THREE.DoubleSide) {
+  if ((p.open || shape === "drape") && material.side !== THREE.DoubleSide) {
     material = material.clone(); // an open shade or tube shows its inside too
     material.side = THREE.DoubleSide;
   }
@@ -181,6 +243,61 @@ function addPart(g, p, material, sx, sy) {
   if (p.role) m.userData.role = p.role;
   g.add(m);
   return m;
+}
+
+// A bedding piece's material: cloth by default (a materials entry without a kind, or a plain colour, is fabric).
+function clothMaterial(s, ref, role) {
+  const mats = s.materials ?? {};
+  const spec = typeof ref === "string" && mats[ref] ? { ...mats[ref] } : typeof ref === "string" && ref.startsWith("#") ? { hex: ref } : { hex: defaultHex(role) };
+  if ((spec.kind ?? "paint") === "paint") spec.kind = "fabric";
+  return partMaterial({ ...s, materials: { ...mats, _cloth: spec } }, "_cloth");
+}
+
+function clothGeometry(rows) {
+  const verts = [], idx = [];
+  const n = Math.min(...rows.map((r) => r.length));
+  for (const row of rows) for (let k = 0; k < n; k++) verts.push(row[k][0], row[k][2], -row[k][1]);
+  for (let c = 0; c < rows.length - 1; c++)
+    for (let k = 0; k < n - 1; k++) {
+      const a = c * n + k, b = (c + 1) * n + k;
+      idx.push(a, a + 1, b + 1, a, b + 1, b);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// `bedding`: a made-up mattress (mattress, duvet or coverlet, pillows, extras) from the mattress size (bedding.js)
+function addBedding(g, s, p) {
+  const holder = new THREE.Group(), refs = materialRefs(p), mats = new Map();
+  const matFor = (role) => {
+    if (!mats.has(role)) {
+      const m = clothMaterial(s, refs[role], role).clone();
+      m.side = THREE.DoubleSide;
+      mats.set(role, m);
+    }
+    return mats.get(role);
+  };
+  const { cushions, cloths } = bedding(p);
+  for (const c of cushions) {
+    const m = new THREE.Mesh(cushionGeometry(c), matFor(c.role));
+    m.quaternion.copy(planRotation(c.rot));
+    m.position.set(c.at[0], c.at[2], -c.at[1]);
+    m.castShadow = m.receiveShadow = true;
+    holder.add(m);
+  }
+  for (const c of cloths) {
+    const m = new THREE.Mesh(clothGeometry(c.rows), matFor(c.role));
+    m.castShadow = m.receiveShadow = true;
+    holder.add(m);
+  }
+  const [ax, ay, az] = p.at ?? [0, 0, 0];
+  holder.position.set(ax, az, -ay);
+  holder.quaternion.copy(planRotation(p.rot));
+  g.add(holder);
+  return holder;
 }
 
 // ---------- glb: a model file fitted to the item's w x d x h (tools/blender_models.py b_glb)
@@ -232,6 +349,10 @@ Object.assign(builders, {
     g.scale.set(s.w / pw, s.h / ph, s.d / pd);
     const mats = new Map();
     for (const p of s.parts) {
+      if (p.shape === "bedding") {
+        addBedding(g, s, p); // several materials, no mirror: one made-up mattress
+        continue;
+      }
       if (!mats.has(p.material)) mats.set(p.material, partMaterial(s, p.material));
       for (const [sx, sy] of PART_MIRRORS[p.mirror] ?? [[1, 1]]) addPart(g, p, mats.get(p.material), sx, sy);
     }

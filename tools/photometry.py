@@ -28,7 +28,7 @@ D65_K = 6504
 DEFAULT_KELVIN = 2700  # typical warm-white household bulb
 DEFAULT_BULB_LM = 800  # an A19 "60 W equivalent" bulb
 DEFAULT_CAN = {"lumens": 700, "kelvin": 2700, "beam": 110}  # a 6-inch LED retrofit downlight (650-900 lm)
-DEFAULT_FIRE = {"gas": {"lumens": 300, "kelvin": 1900}, "wood": {"lumens": 1000, "kelvin": 1900}}
+DEFAULT_FIRE = {"electric": {"lumens": 150, "kelvin": 1900}, "gas": {"lumens": 300, "kelvin": 1900}, "wood": {"lumens": 1000, "kelvin": 1900}}
 DEFAULT_CANDLE = {"lumens": 12, "kelvin": 1850}  # one candela in every direction
 OVERCAST_LUX = 10000  # horizontal illuminance of a CIE overcast sky, the usual daylight-design reference
 GROUND_ALBEDO = 0.2
@@ -37,6 +37,9 @@ GROUND_ALBEDO = 0.2
 # still reads warm). Fraction of the way, in mired, from D65 to the light's colour temperature that the white
 # balance goes: six iPhone night photos fitted with tools/light_match.py gave a median of 0.76 (0.62-0.84).
 WB_ADAPTATION = 0.75
+# A fixed white balance further than this (mired) from the auto one renders visibly warmer or cooler than a phone
+# would; render_photoreal.py warns (night scenes), since a number set for one set of bulbs is often reused for another.
+WB_WARN_MIRED = 30
 
 # The renders before photometric units (2026-10) used made-up watts. Builders still carry those numbers as weights;
 # a lamp without `light` data gets lumens = legacy watts x the colour's luminance x this factor, anchored on the old
@@ -185,6 +188,12 @@ def adapted_white_balance(light_kelvin, adaptation=WB_ADAPTATION):
     """White balance (K) a camera picks under light of light_kelvin: part of the way from D65 (see WB_ADAPTATION)."""
     m = mired(D65_K) + adaptation * (mired(light_kelvin) - mired(D65_K))
     return min(max(1e6 / m, 1900.0), 12000.0)
+
+
+def white_balance_shift(wb_kelvin, auto_kelvin):
+    """How much warmer (positive, mired) or cooler (negative) a render white-balanced at wb_kelvin looks than one at
+    the auto white balance: the colour a fixed setting leaves on top of what a phone would keep."""
+    return mired(auto_kelvin) - mired(wb_kelvin)
 
 
 # ---------------------------------------------------------------- daylight

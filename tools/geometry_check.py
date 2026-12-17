@@ -87,6 +87,8 @@ def bvh_of(objects, see_through_glass=False):
         glass = set()
         if see_through_glass and not owner(ob).startswith("shell:"):
             glass = {k for k, s in enumerate(ob.material_slots) if is_glass(s.material)}
+        elif see_through_glass:  # a pool's water: LiDAR sees the basin through it
+            glass = {k for k, s in enumerate(ob.material_slots) if s.material and s.material.name == "pool_water"}
         for p in me.polygons:
             if p.material_index in glass:
                 continue
@@ -108,15 +110,16 @@ def cast(bvh, origins, dirs, max_d=30.0):
 
 
 def setup(room, layout_slug):
+    lp = ROOM / f"layouts/{layout_slug}.json"
+    if not lp.exists():
+        sys.exit(f"no layouts/{layout_slug}.json; layouts: {', '.join(sorted(p.stem for p in (ROOM / 'layouts').glob('*.json')))}")
+    layout = json.loads(lp.read_text())
+    roomframe.apply_layout_fixtures(room, layout)  # a layout's own fixtures (a proposed fireplace) join the shell
     bpy.ops.wm.read_factory_settings(use_empty=True)
     coll = bpy.context.scene.collection
     blender_scene.build_room(room, coll)
     blender_models.LAMPS_ON = False
     blender_models.CEILING = 0.0  # ceiling-layer lights off too (geometry only)
-    lp = ROOM / f"layouts/{layout_slug}.json"
-    if not lp.exists():
-        sys.exit(f"no layouts/{layout_slug}.json; layouts: {', '.join(sorted(p.stem for p in (ROOM / 'layouts').glob('*.json')))}")
-    layout = json.loads(lp.read_text())
     catalog = blender_models.load_catalog(ROOM)
     blender_models.place_items(layout, catalog, coll, room)
     model_objs = [o for o in bpy.data.objects if o.type == "MESH"]
@@ -172,7 +175,8 @@ def classify(d_model, d_scan, tol):
     out = np.zeros(len(d_model), dtype=int)
     valid = np.isfinite(d_scan)
     t = tol + 0.03 * np.where(valid, d_scan, 0)  # scans drift a little more far away
-    diff = np.where(valid & np.isfinite(d_model), d_model - d_scan, 0)
+    with np.errstate(invalid="ignore"):  # open sky: both rays miss (inf - inf)
+        diff = np.where(valid & np.isfinite(d_model), d_model - d_scan, 0)
     out[valid & (diff < -t)] = 1
     out[valid & (diff > t)] = -1
     out[valid & ~np.isfinite(d_model)] = -1

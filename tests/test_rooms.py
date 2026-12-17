@@ -7,7 +7,7 @@ import pytest
 import validate_room
 from conftest import REPO
 
-ROOM_DIRS = [d for d in (REPO / "rooms", REPO / "examples/rooms") if d.is_dir()]  # this repo, or the public repo's demo
+ROOM_DIRS = [d for d in (REPO / "rooms", REPO / "examples/rooms", REPO / "evals/rooms") if d.is_dir()]  # this repo, the public repo's demo, the eval rooms
 ROOMS = sorted(p for d in ROOM_DIRS for p in d.iterdir() if (p / "room.json").exists())
 
 

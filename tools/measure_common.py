@@ -28,9 +28,10 @@ def _in_downstand(d, x, y):
 
 def ceiling_z(room, x, y):
     """Modelled ceiling height at (x, y): the lowest downstand (flat or sloped) over the point, else the top. Same rule
-    as the editor's ceilingOver (editor/src/geom.js) at a point."""
+    as the editor's ceilingOver (editor/src/geom.js) at a point. Open to the sky (`ceiling.open`, outside any cover):
+    math.inf."""
     c = room["ceiling"]
-    z = c["top"]
+    z = math.inf if c.get("open") else c["top"]
     for d in c.get("downstands", []):
         if not _in_downstand(d, x, y):
             continue
@@ -43,10 +44,26 @@ def ceiling_z(room, x, y):
     return z
 
 
+def headroom(room, x, y):
+    """ceiling_z, or under open sky the height that frames the space (its tallest wall, edge or cover): for probe
+    heights and section cuts."""
+    z = ceiling_z(room, x, y)
+    if math.isfinite(z):
+        return z
+    import roomframe
+
+    return roomframe.open_top(room)
+
+
 def ceiling_levels(room):
-    """(lowest, highest) ceiling height anywhere in room.json, slopes included."""
+    """(lowest, highest) ceiling height anywhere in room.json, slopes included (an open-air space: its covers)."""
     c = room["ceiling"]
-    zs = [c["top"]]
+    if c.get("open"):
+        import roomframe
+
+        zs = [] if c.get("downstands") else [roomframe.open_top(room)]
+    else:
+        zs = [c["top"]]
     for d in c.get("downstands", []):
         if d.get("slope"):
             zs += [d["slope"]["zFrom"], d["slope"]["zTo"]]

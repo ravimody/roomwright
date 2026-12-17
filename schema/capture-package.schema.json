@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "capture-package.schema.json",
+  "title": "package.json (room capture package)",
+  "description": "The manifest at the top of a room capture package (docs/PACKAGE.md), the contract between a capture app and `roomwright import`. Paths are relative to the package folder. Unknown keys are ignored, so later versions can add fields.",
+  "type": "object",
+  "$defs": {"point": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}},
+  "required": ["format", "version"],
+  "properties": {
+    "format": {"const": "roomwright-capture", "description": "Always \"roomwright-capture\"."},
+    "version": {"type": "integer", "minimum": 1, "description": "The format's major version (1). An engine refuses a newer major version with a message to update."},
+    "kind": {"enum": ["ai", "design"], "description": "\"ai\" (default): for an AI agent, with START_HERE.md and the app's suggestions in brief.json. \"design\": for a human designer, no START_HERE.md and no AI suggestions."},
+    "space": {"enum": ["room", "open", "outdoor"], "description": "What was captured. \"room\" (default): a room closed by its walls. \"open\": an open-plan area (an eating area in an open kitchen): sides with no wall are open to the rest of the home, under the scanned ceiling. \"outdoor\": a patio, deck or terrace: no ceiling, sides with no wall are open. brief.json may carry it too; package.json wins."},
+    "name": {"type": "string", "description": "The room's name as the person gave it (\"Kitchen\"). `roomwright import` makes the room's folder name from it unless --name is given."},
+    "created": {"type": "string", "description": "When the capture was made: ISO 8601 with a time zone (UTC \"Z\" recommended)."},
+    "units": {"const": "metres", "description": "Always metres (the RoomPlan and ARKit world)."},
+    "app": {
+      "type": "object",
+      "description": "The capture app.",
+      "properties": {
+        "name": {"type": "string"},
+        "version": {"type": "string"}
+      }
+    },
+    "device": {
+      "type": "object",
+      "description": "The capturing device's model family and OS; never a device name or serial number.",
+      "properties": {
+        "model": {"type": "string", "description": "A model family such as \"iPhone\" or \"iPad\"."},
+        "lidar": {"type": "boolean", "description": "Whether the device has a LiDAR sensor."},
+        "os": {"type": "string"}
+      }
+    },
+    "capture": {
+      "type": "object",
+      "description": "The scan files. Defaults: capture/roomplan.json, capture/mesh.glb, capture/room.usdz.",
+      "properties": {
+        "roomplan": {"type": "string", "description": "Apple RoomPlan CapturedRoom (or CapturedStructure) as Codable JSON, ARKit world space."},
+        "mesh": {"type": "string", "description": "The captured surface mesh: glTF 2.0 binary in the same world space (POSITION, optional COLOR_0, indices)."},
+        "usdz": {"type": "string", "description": "RoomPlan's parametric USDZ, for viewers; the engine doesn't read it."},
+        "boundary": {
+          "type": ["object", "string"],
+          "description": "Open and outdoor spaces, optional: the space's edge as the app recorded it, in ARKit world space (metres, y up), inline or as the path of a JSON file in the package (e.g. capture/boundary.json) with the same keys (`polygon` is read as `floor`). The import takes the edge from RoomPlan's floor first, then `floor` here, then the mesh near the floor.",
+          "properties": {
+            "floor": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/point"}, "description": "The floor's edge: [x, y, z] corners in order (either direction)."},
+            "open": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/point"}}, "description": "Stretches of the edge that are open, as [[x, y, z], [x, y, z]] pairs: they stay open even where RoomPlan saw a wall (a counter, a half wall)."}
+          }
+        }
+      }
+    },
+    "photos": {"type": "string", "description": "The photo manifest (default photos/frames.json; capture-frames.schema.json)."},
+    "brief": {"type": "string", "description": "The goals and notes (default brief.json; capture-brief.schema.json)."},
+    "summary": {
+      "type": "object",
+      "description": "What the app measured, for a quick look before importing.",
+      "properties": {
+        "area_m2": {"type": "number", "minimum": 0},
+        "ceiling_m": {"type": "number", "minimum": 0},
+        "walls": {"type": "integer", "minimum": 0},
+        "doors": {"type": "integer", "minimum": 0},
+        "windows": {"type": "integer", "minimum": 0},
+        "openings": {"type": "integer", "minimum": 0},
+        "objects": {"type": "integer", "minimum": 0},
+        "missed": {"type": "array", "items": {"type": "string"}, "description": "What the app noticed it missed, in plain words."}
+      }
+    }
+  }
+}

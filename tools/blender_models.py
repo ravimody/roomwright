@@ -3,7 +3,8 @@ Mirrors editor/src/kit.js.
 
 The engine ships no furniture library. It draws an item from its catalog entry with one of the core models:
   box       a plain box at w x d x h in the item's `color` (also the fallback for anything unknown)
-  parts     a list of primitives in the catalog entry (box, cylinder, cone, sphere, lathe, extrude): see docs/MODELING.md
+  parts     a list of primitives in the catalog entry (box, cylinder, cone, sphere, cushion, drape, bedding, lathe,
+            extrude): see docs/MODELING.md
   glb       a model file (`file`, e.g. models/chair.glb from tools/model_import.py), fitted to w x d x h
   mat       a flat mat or rug (`texture` image, `pattern: "persian"` or a colour); roundRug a round one
 Anything else comes from a household's builders: `<household>/builders/*.py` and `<room>/builders/*.py`, plain modules
@@ -31,6 +32,7 @@ from mathutils import Euler
 
 import photometry as ph
 import roomframe
+import softgoods
 
 REPO = Path(__file__).resolve().parent.parent  # engine root: shared catalog and materials
 ROOM = Path(os.environ.get("ROOM", ".")).resolve()  # room folder (run from inside rooms/<room>/ or set ROOM=)
@@ -270,9 +272,41 @@ def linen_shade():
 
 
 def fabric(name, color, rough=0.95, sheen=0.4):
+    """Upholstery and textiles: sheen, a fine woven bump and a faint mottle, so cloth doesn't read as painted plastic."""
     m = pbr(name, color, rough)
-    if "Sheen Weight" in m.node_tree.nodes["Principled BSDF"].inputs:
-        m.node_tree.nodes["Principled BSDF"].inputs["Sheen Weight"].default_value = sheen
+    if m.get("woven"):
+        return m
+    nt = m.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    if "Sheen Weight" in bsdf.inputs:
+        bsdf.inputs["Sheen Weight"].default_value = sheen
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    weave = []
+    for axis in ("X", "Y"):  # warp and weft: two fine band textures at right angles, about 1.5 mm apart
+        w = nt.nodes.new("ShaderNodeTexWave")
+        w.bands_direction = axis
+        w.inputs["Scale"].default_value = 420
+        w.inputs["Distortion"].default_value = 1.5
+        nt.links.new(tc.outputs["Object"], w.inputs["Vector"])
+        weave.append(w)
+    mul = nt.nodes.new("ShaderNodeMath")
+    mul.operation = "MULTIPLY"
+    nt.links.new(weave[0].outputs["Fac"], mul.inputs[0])
+    nt.links.new(weave[1].outputs["Fac"], mul.inputs[1])
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.35
+    bump.inputs["Distance"].default_value = 0.0006
+    nt.links.new(mul.outputs[0], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    mottle = nt.nodes.new("ShaderNodeTexNoise")  # dye and pile vary a little across a big piece of cloth
+    mottle.inputs["Scale"].default_value = 6
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].color = (*(c * 0.9 for c in color), 1)
+    ramp.color_ramp.elements[1].color = (*(min(c * 1.06, 1) for c in color), 1)
+    nt.links.new(tc.outputs["Object"], mottle.inputs["Vector"])
+    nt.links.new(mottle.outputs["Fac"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    m["woven"] = True
     return m
 
 
@@ -481,13 +515,147 @@ def part_material(s, ref):
     return pbr(nm, col, 0.6 if rough is None else rough, spec.get("metal", 0.0), coat=spec.get("coat", 0.0))
 
 
+def cushion_exponents(puff):
+    """Superellipsoid exponents for a `cushion` part: (across the thin axis, around the outline). puff 0 is a crisp
+    box cushion, 1 a plump throw pillow whose faces bulge and meet at a seam; the outline stays squarish."""
+    puff = min(max(puff, 0.0), 1.0)
+    return 0.2 + 0.8 * puff, 0.2 + 0.3 * puff
+
+
+def cushion_point(v, size, puff):
+    """Map a unit-sphere direction v to the surface of a cushion sized [w, d, h] (shared with editor/src/kit.js)."""
+    e1, e2 = cushion_exponents(puff)
+    thin = min(range(3), key=lambda i: size[i])
+    a, b = [i for i in range(3) if i != thin]
+    va, vb, vt = abs(v[a]), abs(v[b]), abs(v[thin])
+    f = ((va ** (2 / e2) + vb ** (2 / e2)) ** (e2 / e1) + vt ** (2 / e1)) if (va or vb or vt) else 1.0
+    t = f ** (-e1 / 2)
+    return tuple(v[i] * t * size[i] / 2 for i in range(3))
+
+
+def drape_points(path, w, ripple=0.012, step=0.02):
+    """A `drape` part's surface: cloth `w` wide (along x) laid along `path` [[y, z], ...], with folds that grow where
+    it hangs. Returns rows (one per x step) of (x, y, z); shared with editor/src/kit.js."""
+    pts = [tuple(q) for q in path]
+    seg = [math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+    total = sum(seg) or 1e-6
+    n = max(2, int(total / step) + 1)
+    samples = []
+    for k in range(n):  # resample by arc length: point, unit tangent
+        s, i = total * k / (n - 1), 0
+        while i < len(seg) - 1 and s > seg[i]:
+            s -= seg[i]
+            i += 1
+        (y0, z0), (y1, z1) = pts[i], pts[i + 1]
+        u = s / seg[i] if seg[i] else 0
+        ty, tz = (y1 - y0) / (seg[i] or 1), (z1 - z0) / (seg[i] or 1)
+        samples.append((y0 + (y1 - y0) * u, z0 + (z1 - z0) * u, ty, tz))
+    cols = max(2, int(w / step) + 1)
+    rows = []
+    for c in range(cols):
+        x = -w / 2 + w * c / (cols - 1)
+        fold = 0.6 * math.sin(2 * math.pi * x / 0.31 + 0.7) + 0.4 * math.sin(2 * math.pi * x / 0.13 + 2.1)
+        row = []
+        for y, z, ty, tz in samples:
+            amp = ripple * (0.08 + 0.92 * abs(tz))  # lying cloth stays nearly flat; hanging cloth folds
+            row.append((x, y - tz * fold * amp, z + ty * fold * amp))  # offset along the path's normal
+        rows.append(row)
+    return rows
+
+
+def _cushion(b, p, mat, name):
+    bm = bmesh.new()
+    seg = p.get("seg", 32)
+    bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=max(seg // 2, 8), radius=1.0)
+    for v in bm.verts:
+        v.co = cushion_point(v.co.normalized(), p["size"], p.get("puff", 0.6))
+    ob = b._obj(bm, mat, name, 0)
+    for f in ob.data.polygons:
+        f.use_smooth = True
+    return ob
+
+
+def _drape(b, p, mat, sx, sy, name):
+    rows = drape_points(p["path"], p["w"], p.get("ripple", 0.012))
+    across = p.get("along", "y") == "x"  # path runs along x ([x, z] pairs), the cloth's width along y
+    bm = bmesh.new()
+    grid = [[bm.verts.new(((y if across else x) * sx, (x if across else y) * sy, z)) for x, y, z in row] for row in rows]
+    flip = (sx * sy < 0) != across
+    for c in range(len(grid) - 1):
+        for k in range(len(grid[c]) - 1):
+            quad = [grid[c][k], grid[c + 1][k], grid[c + 1][k + 1], grid[c][k + 1]]
+            bm.faces.new(list(reversed(quad)) if flip else quad)
+    ob = b._obj(bm, mat, name, 0)
+    for f in ob.data.polygons:
+        f.use_smooth = True
+    mod = ob.modifiers.new("cloth thickness", "SOLIDIFY")
+    mod.thickness = p.get("t", 0.008)
+    mod.offset = 0
+    return ob
+
+
+def cloth_material(s, ref, role):
+    """A bedding piece's material: like part_material, but cloth by default (a `materials` entry of kind paint or none, or a
+    plain colour, is fabric) and each role has its own default colour (softgoods.ROLES)."""
+    mats = s.get("materials") or {}
+    if isinstance(ref, str) and ref in mats:
+        spec, name = dict(mats[ref]), ref
+    elif isinstance(ref, str) and ref.startswith("#"):
+        spec, name = {"hex": ref}, ref.lstrip("#")
+    else:
+        spec, name = {"hex": softgoods.default_hex(role)}, f"bedding_{role}"
+    if spec.get("kind", "paint") == "paint":
+        spec["kind"] = "fabric"
+    return part_material({**s, "materials": {**mats, name: spec}}, name)
+
+
+def _bedding(b, s, p, name):
+    """A `bedding` part: mattress, duvet or coverlet, pillows and the extras (softgoods.bedding), under one empty at
+    `at` (the mattress's base centre), so it sits on whatever frame the other parts draw."""
+    holder = bpy.data.objects.new(name, None)
+    b.coll.objects.link(holder)
+    holder.parent = b.root
+    holder.location = tuple(p.get("at", (0, 0, 0)))
+    holder.rotation_euler = tuple(math.radians(a) for a in p.get("rot", (0, 0, 0)))
+    refs, mats = softgoods.material_refs(p), {}
+
+    def mat(role):
+        if role not in mats:
+            mats[role] = cloth_material(s, refs[role], role)
+        return mats[role]
+
+    out = softgoods.bedding(p)
+    for c in out["cushions"]:
+        ob = _cushion(b, c, mat(c["role"]), f"{name} {c['name']}")
+        ob.parent = holder
+        ob.location = tuple(c["at"])
+        ob.rotation_euler = tuple(math.radians(a) for a in c.get("rot", (0, 0, 0)))
+    for c in out["cloths"]:
+        bm = bmesh.new()
+        grid = [[bm.verts.new(pt) for pt in row] for row in c["rows"]]
+        for i in range(len(grid) - 1):
+            a, nxt = grid[i], grid[i + 1]
+            for k in range(min(len(a), len(nxt)) - 1):
+                bm.faces.new([a[k], a[k + 1], nxt[k + 1], nxt[k]])
+        ob = b._obj(bm, mat(c["role"]), f"{name} {c['name']}", 0)
+        ob.parent = holder
+        for f in ob.data.polygons:
+            f.use_smooth = True
+        mod = ob.modifiers.new("cloth thickness", "SOLIDIFY")
+        mod.thickness, mod.offset = c["t"], 0
+        if c["t"] > 0.02:  # a thick duvet: round the cut edges so the fold reads soft
+            bev = ob.modifiers.new("soft edge", "BEVEL")
+            bev.width, bev.segments, bev.limit_method = c["t"] * 0.45, 3, "ANGLE"
+    return holder
+
+
 PART_MIRRORS = {None: [(1, 1)], "x": [(1, 1), (-1, 1)], "y": [(1, 1), (1, -1)], "xy": [(1, 1), (-1, 1), (1, -1), (-1, -1)]}
 
 
 def _part(b, p, mat, sx, sy, name):
     """One primitive of a `parts` item, mirrored by (sx, sy). Positions are item-local metres: x to the right as you
-    face the item's front, y toward its back, z up; `at` is the centre (box, cylinder, cone, sphere) or the base point
-    (lathe, extrude)."""
+    face the item's front, y toward its back, z up; `at` is the centre (box, cylinder, cone, sphere, cushion) or the
+    base point (lathe, extrude, drape)."""
     x, y, z = p.get("at", (0, 0, 0))
     x, y = x * sx, y * sy
     rx, ry, rz = p.get("rot", (0, 0, 0))
@@ -517,6 +685,12 @@ def _part(b, p, mat, sx, sy, name):
         for f in ob.data.polygons:
             f.use_smooth = True
         ob.location = (x, y, z)
+    elif shape == "cushion":
+        ob = _cushion(b, p, mat, name)
+        ob.location = (x, y, z)
+    elif shape == "drape":
+        ob = _drape(b, p, mat, sx, sy, name)
+        ob.location = (x, y, z)
     elif shape == "lathe":
         ob = lathe(b, [(r, dz) for r, dz in p["profile"]], 0, 0, 0, mat, seg=seg, name=name, caps=not p.get("open"))
         ob.location = (x, y, z)
@@ -527,7 +701,7 @@ def _part(b, p, mat, sx, sy, name):
         ob = top_slab(b, pts, 0, p["h"], mat, name=name)
         ob.location = (x, y, z)
     else:
-        print(f"warning: part {name}: unknown shape {shape!r} (box, cylinder, cone, sphere, lathe, extrude)")
+        print(f"warning: part {name}: unknown shape {shape!r} (box, cylinder, cone, sphere, cushion, drape, bedding, lathe, extrude)")
         return None
     if rx or ry or rz:
         ob.rotation_euler = (Euler((math.radians(rx), math.radians(ry), math.radians(rz))).to_matrix() @ ob.rotation_euler.to_matrix()).to_euler()
@@ -551,8 +725,11 @@ def b_parts(s, b, m):
     mats = {}
     for i, p in enumerate(parts):
         ref = p.get("material")
-        if ref not in mats:
+        if ref not in mats and p.get("shape") != "bedding":
             mats[ref] = part_material(s, ref)
+        if p.get("shape") == "bedding":  # several materials, no mirror: one made-up mattress
+            _bedding(b, s, p, p.get("name", f"part{i}"))
+            continue
         for sx, sy in PART_MIRRORS.get(p.get("mirror"), [(1, 1)]):
             _part(b, p, mats[ref], sx, sy, p.get("name", f"part{i}"))
     return None
@@ -815,6 +992,9 @@ def place_items(layout, catalog, coll, room=None):
             print(f"warning: item {it['id']}: no Blender builder {s['model']!r}; drawn as a plain box")
         if s.get("hang") == "ceiling" and s.get("ceiling") is None and room:
             s["ceiling"] = roomframe.ceiling_z(room, s["x"], s["y"])
+            if not math.isfinite(s["ceiling"]):  # open sky over it: nothing to hang from
+                print(f"warning: item {it['id']} hangs from the ceiling, but it is under open sky there: placed at its z instead")
+                s["ceiling"] = None
         b = Builder(it["id"], coll)
         b.root["item_id"] = it["id"]
         ceiling_layer = s.get("layer") == "ceiling"  # pendants, flush lights, panels: switched with the ceiling, not the lamps

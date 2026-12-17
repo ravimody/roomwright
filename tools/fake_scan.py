@@ -119,6 +119,8 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     coll = bpy.context.scene.collection
     blender_scene.build_room(room, coll)
+    for o in [o for o in coll.objects if o.name.startswith("beyond_indoors")]:  # render stand-ins for the rooms behind
+        bpy.data.objects.remove(o, do_unlink=True)  # an open-air space's windows: the phone stayed outside
     blender_models.LAMPS_ON = False
     blender_models.CEILING = 0.0
     blender_models.place_items(layout, blender_models.load_catalog(ROOM), coll, room)
@@ -168,14 +170,8 @@ def main():
     slots = scan.data.materials
     # holes: glass (LiDAR goes through it) and patches of ceiling
     holes = [tuple(map(float, h.split(","))) for h in (a.hole or [])] or [(3.4, 2.6, 4.0, 3.1)]
-    top = room["ceiling"]["top"]
-    gone = []
-    for f in bm.faces:
-        m = slots[f.material_index] if f.material_index < len(slots) else None
-        c = f.calc_center_median()
-        ceiling_hole = f.normal.z < -0.9 and c.z > top - 0.05 and any(x0 <= c.x <= x1 and y0 <= c.y <= y1 for x0, y0, x1, y1 in holes)
-        if is_glass(m) or ceiling_hole:
-            gone.append(f)
+    top = room["ceiling"].get("top", math.inf)  # open to the sky: no ceiling to punch holes in
+    gone = [f for f in bm.faces if is_glass(slots[f.material_index] if f.material_index < len(slots) else None)]
     bmesh.ops.delete(bm, geom=gone, context="FACES")
     # split long edges so noise and drift have points to move
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
@@ -185,6 +181,10 @@ def main():
             break
         bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=False)
         bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    # ceiling holes after the split: a whole ceiling is one face before it, and its centre would decide for all of it
+    gone = [f for f in bm.faces if f.normal.z < -0.9 and (c := f.calc_center_median()).z > top - 0.05
+            and any(x0 <= c.x <= x1 and y0 <= c.y <= y1 for x0, y0, x1, y1 in holes)]
+    bmesh.ops.delete(bm, geom=gone, context="FACES")
     # only what a phone sees from inside the room: drop faces no walk-through viewpoint can see (the outsides of
     # walls, the floor under a sofa, the tops of tall cabinets, the backs of things against a wall)
     keep_visible(bm, room, a.view_step)

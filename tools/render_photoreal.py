@@ -267,7 +267,7 @@ def area(name, size, size_y, energy, color, loc, rot, coll):
     return lo
 
 
-DAYLIT_DOORS = ("glass", "sliding")  # door styles that let daylight in (like windows)
+DAYLIT_DOORS = ("glass", "sliding")  # door styles that let daylight in (like windows); so do open sides (style opening, beyond: false)
 BASES = ("day", "night", "evening", "standard")  # day: daylight only; night: no daylight, all lights on; evening: night, downlights off; standard: daylight + all lights
 NIGHT = ("night", "evening")  # no daylight, windows dark
 LENS_R = 0.06  # can lens radius, m
@@ -292,6 +292,9 @@ def can_lights(room, coll, setting):
         spec = {**base, **c} if isinstance(c, dict) else base
         x, y = (c["x"], c["y"]) if isinstance(c, dict) else c
         z = ceiling_z_at(room, x, y)
+        if not math.isfinite(z):  # open sky: a downlight needs a cover over it
+            print(f"warning: downlight at ({x}, {y}) is under open sky (no cover there): left out")
+            continue
         b = blender_models.Builder("can", coll)
         b.cyl(0.085, 0.006, x, y, z - 0.003, trim, bevel=0)
         out = ph.dimmer_output(setting, spec.get("dimCurve", "square"))
@@ -316,11 +319,20 @@ def can_lights(room, coll, setting):
 
 
 def openings(room):
-    """Windows and glazed doors as (centre x, y, z, width, height, inward normal (nx, ny))."""
+    """Windows, glazed doors and open sides as (centre x, y, z, width, height, inward normal (nx, ny)). An open-air
+    space has none: the sky lights it directly."""
+    if roomframe.is_open(room):
+        return []
     outline = room["outline"]
     out = []
     ops = [(w["a"], w["b"], w["z0"], w["z1"]) for w in room["windows"]]
-    ops += [(d["a"], d["b"], 0.0, d["height"]) for d in room["doors"] if d.get("style") in DAYLIT_DOORS]
+    ops += [(d["a"], d["b"], 0.0, d["height"]) for d in room["doors"]
+            if d.get("style") in DAYLIT_DOORS or (d.get("style") == "opening" and d.get("beyond") is False)]  # glazed doors and open sides
+    top = room["ceiling"]["top"]
+    for p in room.get("perimeter", []):  # open above a railing, low wall or fence (glass and open edges from the floor)
+        z0 = 0.0 if p["kind"] in ("glass", "open") else p.get("height", blender_scene.PERIMETER_HEIGHT[p["kind"]])
+        if top - z0 > 0.05:
+            ops.append((p["a"], p["b"], z0, top))
     for (ax, ay), (bx, by), z0, z1 in ops:
         ux, uy = bx - ax, by - ay
         ww = math.hypot(ux, uy)
@@ -434,10 +446,41 @@ def add_daylight(room, coll, scene, on):
         if sun_vec is not None:  # sun on the glass: the sun direction against the outward normal
             sun_in = max(0.0, -(sun_vec.x * nx + sun_vec.y * ny)) * st["direct"]
         flux += ww * wh * (0.4 * st["diffuse"] + 0.5 * ph.GROUND_ALBEDO * e_ground + sun_in) * st["scale"]  # vertical sky + ground share
+    if roomframe.is_open(room):  # open to the sky: the whole floor takes the sky and the sun (for the white balance)
+        flux = abs(_area(room["outline"])) * e_ground * st["scale"]
     rgb = tuple(c for c in ph.kelvin_rgb(k_sky if st["direct"] == 0 else ph.sun_kelvin(st["alt"])))
     blender_models.light_group("daylight", {"kind": "daylight", "lumens": None, "kelvin": k_sky, "dim": 1.0, "rgb": rgb, "flux": flux,
                                             "label": f"daylight ({st['sky']}, {st['diffuse']:.0f} lux" + (f", sun {st['direct']:.0f} lux" if st["direct"] else "") + ")"})
     return st
+
+
+def _area(poly):
+    return sum(poly[i - 1][0] * poly[i][1] - poly[i][0] * poly[i - 1][1] for i in range(len(poly))) / 2
+
+
+def add_surroundings(room, coll):
+    """Open-air spaces: the ground round the space (room.json site.ground: a lawn, paving, a street far below), out to
+    the horizon, with the floor's edge carried down to it (a step, a deck's fascia, a parapet's outside)."""
+    g = (room.get("site") or {}).get("ground")
+    if not g or not roomframe.is_open(room):
+        return
+    z = g.get("z", -0.02)
+    outline = room["outline"]
+    T = room.get("wallThickness", 0.15)
+    xs, ys = [p[0] for p in outline], [p[1] for p in outline]
+    cx, cy, R = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, 400.0
+    far = [(cx - R, cy - R), (cx + R, cy - R), (cx + R, cy + R), (cx - R, cy + R)]
+    hole = blender_scene.offset_poly(outline, T)  # outside the wall band
+    gm = blender_models.pbr("ground", tuple(srgb_to_linear(g.get("hex", "#6f7f4a"))), g.get("roughness", 0.9))
+    blender_scene.mesh_obj("ground", blender_scene.flat_with_holes(far, [hole], z - 0.003), gm, coll)
+    if z < -0.01:  # the edge between the floor and the ground: a skirt round the outside of the wall band
+        bm = blender_scene.bmesh.new()
+        n = len(hole)
+        for k in range(n):
+            (ax, ay), (bx, by) = hole[k], hole[(k + 1) % n]
+            vs = [bm.verts.new(p) for p in ((ax, ay, z - 0.01), (bx, by, z - 0.01), (bx, by, -0.03), (ax, ay, -0.03))]
+            bm.faces.new(vs)  # counter-clockwise outline: this winding faces outward
+        blender_scene.mesh_obj("floor_edge", bm, node_mat("floor")[0], coll)
 
 
 def resolve_scene(room, lighting):
@@ -538,6 +581,7 @@ def build(layout_slug, samples, res, lighting="standard"):
     blender_models.LIGHT_GROUPS.clear()
     catalog = blender_models.load_catalog(ROOM)
     layout = json.loads(lp.read_text())
+    roomframe.apply_layout_fixtures(room, layout)  # a layout's own fixtures (a proposed fireplace) join the shell
     for it in layout["items"]:  # scene can turn individual lamps off, dim them or set a tunable bulb's colour
         if it["id"] in scene.get("lampsOff", []):
             it["off"] = True
@@ -550,7 +594,10 @@ def build(layout_slug, samples, res, lighting="standard"):
     coll = bpy.context.scene.collection
     blender_scene.build_room(room, coll)
     upgrade_shell_materials(room)
-    add_baseboards(room, coll)
+    if roomframe.is_open(room):  # outdoors: no skirting or cornice; the ground round the space instead
+        add_surroundings(room, coll)
+    else:
+        add_baseboards(room, coll)
     blender_models.LAMPS_ON = scene["lamps"]  # plug-in lamps (off in daylight scenes)
     blender_models.CEILING = scene["ceiling"]
     blender_models.ROOM_KELVIN = (room.get("lights") or {}).get("kelvin")
@@ -597,15 +644,24 @@ def meter(view):
     saved = (r.resolution_x, r.resolution_y, r.resolution_percentage, sc.cycles.samples, r.filepath, im.file_format, im.color_depth, im.color_mode)
     r.resolution_x, r.resolution_y, r.resolution_percentage = 160, max(1, round(160 * saved[1] / saved[0])), 100
     sc.cycles.samples = 16
-    im.file_format, im.color_depth, im.color_mode = "OPEN_EXR", "32", "RGB"
+    # open to the sky: meter the space, not the sky (a night sky filling half the frame would lift the exposure by
+    # stops, a bright day sky would darken the patio); sky pixels come out transparent and are left out
+    sky_out = bool(_ROOM_JSON.get("ceiling", {}).get("open"))
+    saved_transparent = r.film_transparent
+    r.film_transparent = sky_out or saved_transparent
+    im.file_format, im.color_depth, im.color_mode = "OPEN_EXR", "32", "RGBA" if sky_out else "RGB"
     path = str(Path(tempfile.mkdtemp(prefix="meter_")) / f"{view}.exr")
     r.filepath = path
     bpy.ops.render.render(write_still=True)
+    r.film_transparent = saved_transparent
     img = bpy.data.images.load(path)
     px = np.empty(img.size[0] * img.size[1] * 4, np.float32)
     img.pixels.foreach_get(px)
     bpy.data.images.remove(img)
-    px = px.reshape(-1, 4)[:, :3].astype(np.float64)
+    px = px.reshape(-1, 4).astype(np.float64)
+    if sky_out and (px[:, 3] > 0.5).mean() > 0.05:
+        px = px[px[:, 3] > 0.5]
+    px = px[:, :3]
     lum = (px @ np.array([0.2126, 0.7152, 0.0722])) * ph.LM_PER_W
     log_avg = float(np.exp(np.mean(np.log(lum + 1e-3))))
     (r.resolution_x, r.resolution_y, r.resolution_percentage, sc.cycles.samples, r.filepath, im.file_format, im.color_depth, im.color_mode) = saved
@@ -649,6 +705,11 @@ def expose(cam, view, quiet=False):
     sc.view_settings.exposure, sc.view_settings.white_balance_temperature = e, wb
     if not quiet:
         print(f"{view}: exposure {e:.2f} ({how}{', bias ' + str(SCENE['exposureBias']) if SCENE.get('exposureBias') else ''}), white balance {wb:.0f} K ({wb_how})")
+        shift = ph.white_balance_shift(wb, ROOM_WB[0])
+        if wb_how == "fixed" and SCENE.get("base") in NIGHT and ROOM_WB[1] != "no lights" and abs(shift) > ph.WB_WARN_MIRED:
+            print(f"WARNING: {view}: white balance {wb:.0f} K renders {abs(shift):.0f} mired {'warmer' if shift > 0 else 'cooler'} than a "
+                  f"phone would under these lights (auto {ROOM_WB[0]:.0f} K, {ROOM_WB[1]}). Fine if fitted to a photo of this "
+                  f"lighting; otherwise use \"auto\" (a fixed value belongs to one set of bulbs)")
     return e, wb, how
 
 

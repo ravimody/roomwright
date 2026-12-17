@@ -12,3 +12,6 @@ dist/
 rooms/*/report/*.pdf
 # the sample household's outputs (regenerate them; the public repo ships none)
 examples/rooms/*/renders/
+# eval rooms: outputs of runs on them stay out of git (the harness writes its own run folders)
+evals/rooms/*/renders/
+evals/rooms/*/report/

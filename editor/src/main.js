@@ -4,8 +4,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import { buildModel, loadBuilders, setAssetBase } from "./kit.js";
-import { buildRoom, P3 } from "./room.js";
-import { footprint, clearanceZones, checkLayout, walls, nearestWall, rotFacing, bbox, rad, makeSpec, normalizeRoom, zRange } from "./geom.js";
+import { buildRoom, buildFixtures, P3 } from "./room.js";
+import { footprint, clearanceZones, checkLayout, walls, nearestWall, rotFacing, bbox, rad, makeSpec, normalizeRoom, withLayoutFixtures, zRange } from "./geom.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -93,7 +93,7 @@ labelRenderer.domElement.className = "label-layer";
 viewport.appendChild(labelRenderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color("#e9e6e1");
+scene.background = new THREE.Color(room.ceiling?.open ? "#bcd7ec" : "#e9e6e1"); // open to the sky: a sky backdrop
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.55;
@@ -350,7 +350,7 @@ function setDirty(d) {
 }
 function refresh() {
   syncItems();
-  state.issues = checkLayout(state.layout.items.map(spec), room);
+  state.issues = checkLayout(state.layout.items.map(spec), state.room ?? room);
   drawOverlay();
   renderItemList();
   renderProps();
@@ -459,7 +459,7 @@ renderer.domElement.addEventListener("pointermove", (e) => {
   Object.assign(it, s.mount === "wall" ? wallSnap(s, nx, ny) : floorSnap(s, nx, ny, e.altKey));
   drag.moved = true;
   syncItems();
-  state.issues = checkLayout(state.layout.items.map(spec), room);
+  state.issues = checkLayout(state.layout.items.map(spec), state.room ?? room);
   drawOverlay();
   renderProps();
 });
@@ -628,6 +628,11 @@ function setLayout(slug, data) {
   state.slug = slug;
   state.layout = { name: name ?? slug ?? "New layout", description: description ?? "", items: Array.isArray(items) ? items : [] };
   state.extra = extra;
+  // the layout's own fixtures (a proposed fireplace) replace or join room.json's
+  state.room = withLayoutFixtures(room, data);
+  shell.root.remove(shell.fixtures);
+  shell.fixtures = buildFixtures(state.room.fixtures);
+  shell.root.add(shell.fixtures);
   state.selected = null;
   state.undo = [];
   state.redo = [];

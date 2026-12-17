@@ -47,7 +47,7 @@ exclude = ["**/__pycache__", "**/.DS_Store"]
 only-include = ["roomwright", "tools", "editor", "shared", "schema", "server.py", "rooms/_template", "docs", "AGENTS.md", "ARCHITECTURE.md", "COOKBOOK.md", "examples", "README.md", "pyproject.toml", "LICENSE", "NOTICE"]
 
 [dependency-groups]
-dev = ["pytest>=8", "jsonschema>=4.18", "ruff>=0.6"]
+dev = ["pytest>=8", "jsonschema>=4.18", "ruff>=0.6", "numpy", "pillow"]  # numpy, pillow: the RoomPlan converter and package import
 
 [tool.uv]
 package = true
@@ -73,7 +73,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["roomframe", "blender_models", "blender_scene", "photometry"]
+known-first-party = ["roomframe", "blender_models", "blender_scene", "photometry", "softgoods", "roomgraph"]
 # bpy must be imported before bmesh/mathutils (bpy 4.5 raises ModuleNotFoundError otherwise)
 section-order = ["future", "standard-library", "guard", "blender", "third-party", "first-party", "local-folder"]
 

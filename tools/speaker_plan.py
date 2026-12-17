@@ -23,7 +23,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from roomframe import font, load_catalog
+from roomframe import display_units, font, length_label, load_catalog
 
 REPO = Path(__file__).resolve().parent.parent
 # horizontal angle targets (degrees off the listener's facing direction; + = to the right). Fronts: Dolby 22-30 deg.
@@ -101,7 +101,7 @@ def draw(room, layout, cat, rows, path):
         if r["channel"].startswith("SW"):
             continue  # subs: position only, no angle target
         mark = "" if r["in_target"] is None else ("  ok" if r["in_target"] else "  OUT")
-        lab = f"{r['channel']} {abs(r['angle']):.0f} deg{mark}  {r['distance']:.2f} m"
+        lab = f"{r['channel']} {abs(r['angle']):.0f} deg{mark}  {length_label(r['distance'], display_units(room))}"
         tx, ty = P(r["x"], r["y"])
         d.text((tx + 14, ty - 28), lab, fill=col if r["in_target"] is not False else (200, 30, 30), font=f)
     cx, cy = P(lp["x"], lp["y"])

@@ -21,7 +21,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from measure_common import ceiling_z
+from measure_common import headroom
 
 from roomframe import font, scan_mesh
 
@@ -41,7 +41,7 @@ xcut = a.xcut if a.xcut is not None else (x0 + x1) / 2
 ycut = a.ycut if a.ycut is not None else (y0 + y1) / 2
 
 room = json.loads(Path("room.json").read_text())
-cz = [ceiling_z(room, x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * j / 8) for i in range(9) for j in range(9)]
+cz = [headroom(room, x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * j / 8) for i in range(9) for j in range(9)]
 c_lo, c_hi = min(cz), max(cz)
 Z = [float(v) for v in a.heights.split(",")] if a.heights else [0.3, 1.0, 1.5, round(c_lo - 0.5, 2), round(c_lo - 0.3, 2), round(c_lo - 0.12, 2)]
 Z = sorted({z for z in Z if z > 0})

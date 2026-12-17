@@ -128,10 +128,11 @@ export function polysOverlap(a, b) {
 export const downstandPoly = (ds) => ds.poly ?? rectPoly(ds.rect);
 
 // Lowest ceiling height over a footprint. Sloped downstands are linear along slope.axis.
+// Open to the sky (ceiling.open): Infinity outside the covers (downstands).
 export function ceilingOver(poly, room) {
   const fp = bbox(poly);
   const inner = shrinkPoly(poly, 0.005);
-  let z = room.ceiling.top;
+  let z = room.ceiling.open ? Infinity : room.ceiling.top;
   for (const ds of room.ceiling.downstands) {
     if (!polysOverlap(inner, downstandPoly(ds))) continue;
     const s = ds.slope;
@@ -161,6 +162,24 @@ export function doorSwing(door, outline) {
 
 // ---------- room and item normalisation (shared by the editor and tools/check_layout.mjs) ----------
 
+// The height that frames an open-air space: its tallest wall, perimeter element or cover (roomframe.open_top).
+export function openTop(room) {
+  const zs = [room.wallHeight ?? 0, 2.4, ...(room.perimeter ?? []).map((p) => p.height ?? 0)];
+  for (const d of room.ceiling.downstands ?? []) zs.push((d.slope ? Math.max(d.slope.zFrom, d.slope.zTo) : d.z) + (d.thickness ?? 0.15));
+  return Math.max(...zs);
+}
+
+// A pool fixture's water outline.
+export const poolPoly = (f) => f.poly ?? rectPoly([Math.min(f.rect[0], f.rect[2]), Math.min(f.rect[1], f.rect[3]), Math.max(f.rect[0], f.rect[2]), Math.max(f.rect[1], f.rect[3])]);
+
+// Posts holding up the covers of an open-air space, as small squares: [{name, poly}].
+export const coverPosts = (room) => room.ceiling.open
+  ? room.ceiling.downstands.flatMap((d) => (d.posts ?? []).map(([x, y]) => {
+    const h = (d.postSize ?? 0.12) / 2;
+    return { name: d.name, poly: rectPoly([x - h, y - h, x + h, y + h]) };
+  }))
+  : [];
+
 const signedArea = (poly) => poly.reduce((a, [x1, y1], i) => {
   const [x2, y2] = poly[(i + 1) % poly.length];
   return a + x1 * y2 - x2 * y1;
@@ -174,8 +193,10 @@ export function normalizeRoom(room) {
   room.windows ??= [];
   room.fixtures ??= [];
   room.rules ??= [];
+  room.perimeter ??= [];
   room.ceiling ??= { top: room.wallHeight ?? 2.4 };
   room.ceiling.downstands ??= [];
+  if (room.ceiling.open && room.ceiling.top == null) room.ceiling.top = openTop(room); // frames views only
   room.wallHeight ??= room.ceiling.top;
   room.wallThickness ??= 0.12;
   const n0 = room.outline.length;
@@ -189,6 +210,24 @@ export function normalizeRoom(room) {
   return room;
 }
 
+// The room with a layout's own `fixtures` merged in (a proposed fireplace, built-in or moved art): an entry whose id
+// matches a room.json fixture replaces it, `remove: true` drops it, any other is added. Same rule as
+// roomframe.apply_layout_fixtures. Returns a new room object; the room passed in is unchanged.
+export function withLayoutFixtures(room, layout) {
+  if (layout?.materials) {
+    const m = { ...(room.materials ?? {}) };
+    for (const [k, v] of Object.entries(layout.materials)) m[k] = { ...(m[k] ?? {}), ...v };
+    room = { ...room, materials: m };
+  }
+  const extra = layout?.fixtures ?? [];
+  if (!extra.length) return room;
+  const byId = new Map(extra.filter((f) => f.id).map((f) => [f.id, f]));
+  const merged = room.fixtures.map((f) => (byId.has(f.id) ? byId.get(f.id) : f));
+  const used = new Set(room.fixtures.map((f) => f.id));
+  merged.push(...extra.filter((f) => !f.id || !used.has(f.id)));
+  return { ...room, fixtures: merged.filter((f) => !f.remove) };
+}
+
 const FALLBACK_ITEM = { name: "Unknown item", category: "Other", model: "box", w: 0.5, d: 0.5, h: 0.5, color: "#999999" };
 
 // The full spec of a layout item: catalog entry (room catalog over shared) plus the item's own overrides.
@@ -200,6 +239,7 @@ export function makeSpec(catalog, inst, room) {
   if (s.model === "parts" && s.partsSize == null) s.partsSize = [base.w ?? s.w, base.d ?? s.d, base.h ?? s.h]; // parts' drawn size
   // `hang: "ceiling"` (a pendant, a ceiling fan): without its own `ceiling`, it hangs from the room's ceiling over it
   if (s.ceiling == null && s.hang === "ceiling" && room) s.ceiling = ceilingOver(footprint(s), room);
+  if (s.ceiling === Infinity) { s.ceiling = null; s.openSkyHang = true; } // open sky: nothing to hang from
   return s;
 }
 
@@ -248,6 +288,7 @@ export function checkLayout(items, room) {
     seen.add(it.id);
     if (it.unknownType) out.push({ level: "warn", ids: [it.id], msg: `${it.id}: unknown type "${it.type}" (drawn as a plain box)` });
     if (it.on != null && !byId.has(it.on)) out.push({ level: "warn", ids: [it.id], msg: `${name(it)}: "on" names a missing item (${it.on})` });
+    if (it.openSkyHang) out.push({ level: "warn", ids: [it.id], msg: `${name(it)} hangs from the ceiling, but it is under open sky there: give it a z, or put a cover over it` });
   }
 
   for (const it of items) {
@@ -279,6 +320,7 @@ export function checkLayout(items, room) {
 
   for (const door of room.doors) {
     if (door.style === "sliding") continue; // walk path handled by a keepClear rule in front of the operable panels
+    if (door.style === "opening" && door.beyond === false) continue; // an open side (a veranda's edge), not a passage: keep steps clear with a keepClear rule
     const sw = doorSwing(door, room.outline);
     const zones = sw.leaves.length ? sw.leaves.map((l) => l.poly) : [[door.a, door.b, [door.b[0] + sw.nx * 0.6, door.b[1] + sw.ny * 0.6], [door.a[0] + sw.nx * 0.6, door.a[1] + sw.ny * 0.6]]];
     for (const b of solid)
@@ -286,9 +328,26 @@ export function checkLayout(items, room) {
         out.push({ level: "error", ids: [b.id], msg: `${name(b)} blocks the ${door.name}` });
   }
 
+  // pools: nothing over the water; anything inside the margin round it is reported (default 0.9 m, a warning)
+  for (const f of room.fixtures.filter((x) => x.kind === "pool" && (x.rect || x.poly))) {
+    const pp = poolPoly(f), margin = f.margin ?? 0.9, label = f.name || f.id;
+    for (const b of items) {
+      if (b.on != null || b.ceiling != null || (b.z || 0) > 1.9) continue;
+      const fp = fps.get(b.id);
+      if (polysOverlap(shrinkPoly(fp, 0.005), pp)) out.push({ level: "error", ids: [b.id], msg: `${name(b)} is over the water of the ${label}` });
+      else if (!b.floorLayer && margin > 0) {
+        const dist = distPolyPoly(fp, pp);
+        if (dist < margin - 0.005) out.push({ level: f.marginLevel || "warn", ids: [b.id], msg: `${name(b)} is ${dist.toFixed(2)} m from the ${label}'s edge (keep ${margin} m clear round the water)` });
+      }
+    }
+  }
+  for (const p of coverPosts(room))
+    for (const b of solid)
+      if (zRange(b)[0] < 2.0 && convexOverlap(shrinkPoly(p.poly, 0.005), fps.get(b.id))) out.push({ level: "error", ids: [b.id], msg: `${name(b)} runs into a post of the ${p.name}` });
+
   const openings = [
     ...room.windows.map((w) => ({ name: w.name, poly: segPoly(w.a, w.b), z: [w.z0, w.z1] })),
-    ...room.fixtures.map((f) => ({ name: f.name, poly: fixturePoly(f), z: [f.z0, f.z1] })),
+    ...room.fixtures.filter((f) => f.kind !== "pool").map((f) => ({ name: f.name, poly: fixturePoly(f), z: [f.z0, f.z1] })),
   ];
   for (const o of openings)
     for (const b of solid)
@@ -330,6 +389,7 @@ function segPoly(a, b, t = 0.12) {
 }
 
 export function fixturePoly(f) {
+  if (f.kind === "pool") return poolPoly(f);
   if (f.wall === "north" || f.wall === "south") {
     const s = f.wall === "north" ? -1 : 1;
     return rectPoly([f.x0, Math.min(f.y, f.y + s * f.depth), f.x1, Math.max(f.y, f.y + s * f.depth)]);

@@ -43,6 +43,14 @@ xs, ys, (gx0, gy0) = grid(room, a.step)
 nx, ny = len(xs), len(ys)
 inside = np.array([[point_in_poly((x, y), room["outline"]) for x in xs] for y in ys])  # rows = y (south to north)
 model = np.array([[ceiling_z(room, x, y) if inside[j, i] else np.nan for i, x in enumerate(xs)] for j, y in enumerate(ys)])
+if room["ceiling"].get("open"):  # open to the sky: only the covered parts (roofs, pergolas, sails) have a ceiling to check
+    inside &= np.isfinite(model)
+    model[~inside] = np.nan
+    if not inside.any():
+        print("open-air space with no covers (room.json ceiling.open): no ceiling to compare. Check the outline and the "
+              "perimeter heights against the scan with room_views.py, wall_profile.py and blender_scene.py compare instead.")
+        sys.exit(0)
+    print(f"open-air space: comparing the covered parts only ({inside.sum() * a.step ** 2:.1f} m2)")
 
 # cells under items that reach into the probe range (top within `probe` of the ceiling, or hung from it)
 excluded = np.zeros_like(inside)

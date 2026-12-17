@@ -24,6 +24,13 @@
       ],
       "description": "Always metres."
     },
+    "displayUnits": {
+      "enum": [
+        "metric",
+        "imperial"
+      ],
+      "description": "How lengths are shown to people on plans and in reports: metric (default) or imperial (feet and inches first). Data stays in metres."
+    },
     "frame": {
       "type": "string"
     },
@@ -147,13 +154,14 @@
     },
     "ceiling": {
       "type": "object",
-      "required": [
-        "top"
-      ],
       "properties": {
         "top": {
           "type": "number",
-          "description": "Main ceiling height (m)."
+          "description": "Main ceiling height (m). Optional when `open`."
+        },
+        "open": {
+          "type": "boolean",
+          "description": "Open to the sky (a patio, a deck, a roof terrace, a balcony): no ceiling. Daylight lights the whole space; `top` is then optional (it frames views; default: the tallest wall, perimeter element or cover), and each `downstands` entry is a covered part (a roof, a pergola, a shade sail) instead of a soffit."
         },
         "note": {
           "type": "string"
@@ -176,7 +184,7 @@
               },
               "z": {
                 "type": "number",
-                "description": "Underside height (m); for a slope, the flat part's height."
+                "description": "Underside height (m); for a slope, the flat part's height. Open-air covers: the underside of the roof, beams or sail."
               },
               "rect": {
                 "type": "array",
@@ -233,6 +241,53 @@
                   }
                 },
                 "description": "A sloped ceiling: height runs from zFrom at `from` to zTo at `to` along `axis`."
+              },
+              "cover": {
+                "enum": [
+                  "solid",
+                  "slats",
+                  "fabric"
+                ],
+                "description": "Open-air spaces only: what covers this part. solid (default: a roof slab, its underside in the ceiling material or `hex`), slats (a pergola: beams round the edge and slats across, `spacing` apart), fabric (a shade sail or awning: a thin sheet; `slope` tilts it)."
+              },
+              "thickness": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Open-air covers: thickness of the roof or of the pergola's beams (m; default 0.15 solid, 0.2 slats, 0.01 fabric)."
+              },
+              "hex": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "description": "Open-air covers: colour (default: the ceiling material for solid, timber for slats, canvas for fabric)."
+              },
+              "spacing": {
+                "type": "number",
+                "minimum": 0.05,
+                "description": "Slats: centre-to-centre spacing (m, default 0.3)."
+              },
+              "slatAxis": {
+                "enum": [
+                  "x",
+                  "y"
+                ],
+                "description": "Slats: the direction they run (default the cover's longer side)."
+              },
+              "posts": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "description": "Open-air covers: [x, y] of the posts holding it up (drawn to its underside; check_layout and flow_plan treat them as obstacles)."
+              },
+              "postSize": {
+                "type": "number",
+                "minimum": 0.02,
+                "description": "Post width (m, square; default 0.12)."
               }
             },
             "oneOf": [
@@ -250,7 +305,24 @@
           },
           "description": "Soffits, beams and lower or sloped ceiling areas."
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "top"
+          ]
+        },
+        {
+          "required": [
+            "open"
+          ],
+          "properties": {
+            "open": {
+              "const": true
+            }
+          }
+        }
+      ]
     },
     "doors": {
       "type": "array",
@@ -318,7 +390,7 @@
               "glass",
               "sliding"
             ],
-            "description": "door (slab), opening (cased, no leaf), glass, sliding."
+            "description": "door (a closed slab in a lined frame, no daylight through it), opening (cased, no leaf), glass, sliding."
           },
           "mullions": {
             "type": "array",
@@ -334,7 +406,10 @@
             },
             "description": "Sliding doors: handle positions."
           },
-          "beyond": {},
+          "beyond": {
+            "type": "boolean",
+            "description": "Openings: false = nothing is drawn beyond it (the open side of a veranda, porch or balcony): daylight comes in through it and it is not checked as a passage. Default true: a hint of the next room."
+          },
           "grid": {},
           "note": {
             "type": "string"
@@ -400,6 +475,73 @@
         }
       }
     },
+    "perimeter": {
+      "type": "array",
+      "description": "Low or see-through elements along the outline instead of a full wall, for open-air and in-between spaces: a railing, a glass balustrade, a parapet or low wall, a fence, a hedge, or nothing (an open edge: steps down, a lawn). Like doors, `a` and `b` lie on one outline edge; the rest of the outline is wall of `wallHeight` (a house wall). Under a ceiling, the space above an element is an open side (daylight comes in).",
+      "items": {
+        "type": "object",
+        "required": [
+          "a",
+          "b",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "a": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "One end, on an outline edge."
+          },
+          "b": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "The other end, on the same edge."
+          },
+          "kind": {
+            "enum": [
+              "wall",
+              "railing",
+              "glass",
+              "fence",
+              "hedge",
+              "open"
+            ],
+            "description": "wall (a parapet or low wall, wall material or `hex`), railing (posts, rails and balusters), glass (a frameless glass balustrade on a base channel), fence (vertical boards), hedge, open (nothing)."
+          },
+          "height": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Height above the floor (m). Defaults: wall 1.0, railing 1.0, glass 1.0, fence 1.8, hedge 1.5, open 0."
+          },
+          "depth": {
+            "type": "number",
+            "minimum": 0.01,
+            "description": "Thickness outward from the outline (m; default the wall thickness, a hedge 0.6)."
+          },
+          "hex": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "description": "Colour (defaults: wall material, dark metal railing, timber fence, green hedge)."
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "fixtures": {
       "type": "array",
       "items": {
@@ -420,9 +562,10 @@
               "niche",
               "panel",
               "art",
-              "shelves"
+              "shelves",
+              "pool"
             ],
-            "description": "Builder: fireplace, niche, panel, art or shelves; omit for a plain box (a TV, a panel box)."
+            "description": "Builder: fireplace, niche, panel, art or shelves on a wall; pool (a recessed water surface in the floor: `rect` or `poly`, no wall); omit for a plain box (a TV, a panel box)."
           },
           "wall": {
             "enum": [
@@ -459,7 +602,7 @@
           },
           "depth": {
             "type": "number",
-            "description": "How far it stands out from the wall (m)."
+            "description": "How far it stands out from the wall (m). A pool: its water depth (default 1.4)."
           },
           "color": {
             "type": "string",
@@ -471,14 +614,15 @@
           "insert": {
             "enum": [
               "gas",
+              "electric",
               "wood",
               "none"
             ],
-            "description": "Fireplace firebox: none (default: an empty firebox), wood (open firebox) or gas (frame, louvre and glass over ceramic logs)."
+            "description": "Fireplace firebox: none (default: an empty firebox), wood (open firebox), gas (frame, louvre and glass over ceramic logs) or electric (the same look: a flame-effect insert, e.g. in a plug-in mantel)."
           },
           "fire": {
             "type": "object",
-            "description": "A fireplace's light when lit: defaults gas 300 lm, wood 1000 lm, 1900 K (assumed).",
+            "description": "A fireplace's light when lit: defaults electric 150 lm, gas 300 lm, wood 1000 lm, 1900 K (assumed).",
             "properties": {
               "lumens": {
                 "type": "number",
@@ -503,7 +647,7 @@
               "luminance": {
                 "type": "number",
                 "minimum": 0,
-                "description": "Average picture luminance, cd/m² (default 150, assumed)."
+                "description": "Average picture luminance, cd/m\u00b2 (default 150, assumed)."
               },
               "hex": {
                 "type": "string",
@@ -554,6 +698,75 @@
               }
             },
             "description": "Art: a picture light over the frame, on in scenes with accents."
+          },
+          "hearthDepth": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Fireplace: depth of the stone hearth in front (m, default 0.45); 0 for none (a mantel that stands on the floor)."
+          },
+          "image": {
+            "type": "string",
+            "description": "Art: a picture file (path from the room folder) shown on the canvas; without it a generic painted landscape."
+          },
+          "mat": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Art: width of the frame and mat border around the picture (m, default 0.05)."
+          },
+          "rect": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "A pool's water area [x0, y0, x1, y1] (inside the coping)."
+          },
+          "poly": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 3,
+            "description": "A pool's water outline, for other shapes (counter-clockwise)."
+          },
+          "coping": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A pool's coping: the stone edge round the water (m wide, default 0.3)."
+          },
+          "waterLevel": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A pool's water surface below the deck (m, default 0.12)."
+          },
+          "margin": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A pool's keep-out margin from the water's edge (m, default 0.9): check_layout reports anything inside it (a lounger on the edge, a chair a child could climb from). Anything over the water is always an error."
+          },
+          "marginLevel": {
+            "enum": [
+              "error",
+              "warn",
+              "info"
+            ],
+            "description": "How check_layout reports an item inside the pool's margin (default warn)."
+          },
+          "hex": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "description": "A pool's basin finish (default a pale aqua tile)."
+          },
+          "copingHex": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "description": "A pool's coping colour (default pale stone)."
           }
         }
       },
@@ -601,7 +814,7 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "description": "Clear coat 0–1 (polished or lacquered floors)."
+            "description": "Clear coat 0\u20131 (polished or lacquered floors)."
           },
           "width": {
             "type": "number",
@@ -695,7 +908,7 @@
         },
         "cans": {
           "type": "object",
-          "description": "The recessed downlights' fixture: defaults 700 lm, 2700 K, 110° beam (assumed: a common LED downlight; give the real one). Same as `downlights`.",
+          "description": "The recessed downlights' fixture: defaults 700 lm, 2700 K, 110\u00b0 beam (assumed: a common LED downlight; give the real one). Same as `downlights`.",
           "properties": {
             "lumens": {
               "type": "number",
@@ -733,7 +946,7 @@
         },
         "downlights": {
           "type": "object",
-          "description": "The recessed downlights' fixture (also written `cans`): defaults 700 lm, 2700 K, 110° beam (assumed: a common LED downlight; give the real one).",
+          "description": "The recessed downlights' fixture (also written `cans`): defaults 700 lm, 2700 K, 110\u00b0 beam (assumed: a common LED downlight; give the real one).",
           "properties": {
             "lumens": {
               "type": "number",
@@ -839,19 +1052,19 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "description": "Downlight dimmer setting 0–1, as on the dimmer (the dimCurve turns it into light output). Same as `downlights`."
+            "description": "Downlight dimmer setting 0\u20131, as on the dimmer (the dimCurve turns it into light output). Same as `downlights`."
           },
           "downlights": {
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "description": "Downlight dimmer setting 0–1, as on the dimmer (the dimCurve turns it into light output). Also written `cans`."
+            "description": "Downlight dimmer setting 0\u20131, as on the dimmer (the dimCurve turns it into light output). Also written `cans`."
           },
           "ceiling": {
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "description": "Dimmer setting 0–1 for items with \"layer\": \"ceiling\" (pendants, chandeliers, flush lights, panels, tube lights, fan lights); defaults to the downlights setting."
+            "description": "Dimmer setting 0\u20131 for items with \"layer\": \"ceiling\" (pendants, chandeliers, flush lights, panels, tube lights, fan lights); defaults to the downlights setting."
           },
           "lamps": {
             "type": "boolean",
@@ -875,7 +1088,7 @@
             "additionalProperties": {
               "type": "number"
             },
-            "description": "Item id → dimmer setting 0–1 (through the item's dimCurve; a dim-to-warm bulb also warms)."
+            "description": "Item id \u2192 dimmer setting 0\u20131 (through the item's dimCurve; a dim-to-warm bulb also warms)."
           },
           "exposure": {
             "oneOf": [
@@ -909,7 +1122,7 @@
             "additionalProperties": {
               "type": "number"
             },
-            "description": "Item id → colour temperature (K) of a tunable bulb in this scene."
+            "description": "Item id \u2192 colour temperature (K) of a tunable bulb in this scene."
           },
           "screens": {
             "type": "array",
@@ -1028,6 +1241,28 @@
         },
         "note": {
           "type": "string"
+        },
+        "ground": {
+          "type": "object",
+          "description": "Open-air spaces: the ground round the space (a lawn, paving, a garden far below a roof terrace), drawn outside the outline to the horizon.",
+          "properties": {
+            "hex": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "z": {
+              "type": "number",
+              "description": "Its height (m; 0 for a patio at grade, below 0 for a raised deck, a balcony or a roof). Default -0.02."
+            },
+            "roughness": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "note": {
+              "type": "string"
+            }
+          }
         }
       }
     }
@@ -1068,6 +1303,10 @@
         },
         "note": {
           "type": "string"
+        },
+        "purpose": {
+          "type": "string",
+          "description": "What the picture shows the person, in one line (frame_shot.py writes it with --purpose)."
         }
       }
     },

@@ -12,7 +12,7 @@ from conftest import REPO
 sys.path.insert(0, str(REPO))
 from roomwright import cli
 
-TOOL_FILES = sorted(p for p in (REPO / "tools").iterdir() if p.suffix in (".py", ".mjs", ".sh") and p.name not in ("roomframe.py", "blender_models.py", "measure_common.py", "sandbox_guard.py"))
+TOOL_FILES = sorted(p for p in (REPO / "tools").iterdir() if p.suffix in (".py", ".mjs", ".sh") and p.name not in ("roomframe.py", "blender_models.py", "measure_common.py", "sandbox_guard.py", "roomgraph.py"))
 
 
 def test_engine_root():
@@ -73,7 +73,11 @@ def test_demo(tmp_path):
     rooms = [p.parent for p in (home / "rooms").glob("*/room.json") if p.parent.name != "_template"]
     assert rooms, "no sample room"
     for room in rooms:
-        assert (room / "scan/scan_aligned.glb").stat().st_size > 100_000, "the sample room ships its stand-in scan"
+        scan = room / "scan/scan_aligned.glb"
+        if scan.read_bytes()[:40].startswith(b"version https://git-lfs"):  # a checkout without LFS (CI): only the pointer
+            assert scan.exists(), "the sample room ships its stand-in scan"
+        else:
+            assert scan.stat().st_size > 100_000, "the sample room ships its stand-in scan"
         assert not (room / "renders").exists()
         rep = validate_room.Report()
         validate_room.check_room(room, rep)

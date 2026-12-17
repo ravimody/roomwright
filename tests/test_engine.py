@@ -8,7 +8,7 @@ import pytest
 import validate_room
 from conftest import REPO
 
-TOOLS = sorted(p for p in (REPO / "tools").glob("*.py") if p.name not in ("roomframe.py", "blender_models.py", "measure_common.py", "sandbox_guard.py"))
+TOOLS = sorted(p for p in (REPO / "tools").glob("*.py") if p.name not in ("roomframe.py", "blender_models.py", "measure_common.py", "sandbox_guard.py", "roomgraph.py"))
 # household builder folders in this checkout (this repo's own, or the public repo's demo household)
 BUILDER_DIRS = [d for d in (REPO / "builders", REPO / "examples/builders") if d.is_dir()]
 ROOM_SLUGS = re.compile(r"basement-gym|living-room|dining-room|primary-bedroom|rooms/office")

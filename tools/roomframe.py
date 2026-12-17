@@ -6,6 +6,7 @@ room.json["scan"]["alignedOrigin"] is where that corner sits inside scan/scan_al
 """
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -19,6 +20,27 @@ def household_root(room_dir=None):
     isn't under a rooms/ folder."""
     d = Path(room_dir or ROOM).resolve()
     return d.parent.parent if d.parent.name == "rooms" else None
+
+
+def display_units(room):
+    """How lengths are shown to people (plan labels, reports): room.json `displayUnits`, "metric" (default) or
+    "imperial". Data stays in metres either way."""
+    return "imperial" if (room or {}).get("displayUnits") == "imperial" else "metric"
+
+
+def length_label(m, units="metric"):
+    """A length for people: "1.02 m (40 in)" in metric, "3 ft 4 in (1.02 m)" in imperial (under 4 ft: "40 in")."""
+    inches = m / 0.0254
+    if units != "imperial":
+        return f"{m:.2f} m ({inches:.0f} in)"
+    n = round(inches)
+    ft = f"{n} in" if n < 48 else (f"{n // 12} ft" + (f" {n % 12} in" if n % 12 else ""))
+    return f"{ft} ({m:.2f} m)"
+
+
+def grid_step(units="metric"):
+    """Plan grid spacing in metres: 0.5 m, or 2 ft in imperial; with its label."""
+    return (0.6096, "2 ft grid") if units == "imperial" else (0.5, "0.5 m grid")
 
 
 def load_catalog(room_dir=None):
@@ -113,12 +135,46 @@ def normalize_room(room):
     """Fill room.json's optional lists (doors, windows, fixtures, ceiling downstands) so code can iterate them, and map
     the `downlights` keys (lights.downlights, a scene's downlights) to `cans`, the name the code uses; returns the same
     dict."""
-    for k in ("doors", "windows", "fixtures"):
+    for k in ("doors", "windows", "fixtures", "perimeter"):
         room.setdefault(k, [])
-    room.setdefault("ceiling", {}).setdefault("downstands", [])
+    c = room.setdefault("ceiling", {})
+    c.setdefault("downstands", [])
+    if c.get("open") and "top" not in c:  # open to the sky: `top` only frames views (the tallest wall, edge or cover)
+        c["top"] = open_top(room)
+    room.setdefault("wallHeight", c.get("top", 2.4))
     for d in [room.get("lights") or {}, *[s for s in (room.get("scenes") or {}).values() if isinstance(s, dict)]]:
         if "downlights" in d:
             d.setdefault("cans", d.pop("downlights"))
+    return room
+
+
+def is_open(room):
+    """True for a space open to the sky (room.json `"ceiling": {"open": true}`): a patio, a deck, a roof terrace."""
+    return bool((room.get("ceiling") or {}).get("open"))
+
+
+def open_top(room):
+    """The height that frames an open-air space: its tallest wall, perimeter element or cover."""
+    c = room.get("ceiling") or {}
+    zs = [room.get("wallHeight", 0) or 0] + [p.get("height", 0) for p in room.get("perimeter") or []]
+    zs += [d.get("z", 0) + d.get("thickness", 0.15) for d in c.get("downstands", [])]
+    zs += [max(d["slope"]["zFrom"], d["slope"]["zTo"]) + d.get("thickness", 0.15) for d in c.get("downstands", []) if d.get("slope")]
+    return round(max(zs + [2.4]), 3)
+
+
+def apply_layout_fixtures(room, layout):
+    """Merge a layout's own `fixtures` into the room's (a proposed fireplace, built-in or moved art): an entry whose `id`
+    matches a room.json fixture replaces it, `"remove": true` drops it, any other is added. A layout's `materials` (a
+    paint option) are merged over the room's key by key. Returns the same room."""
+    for k, v in ((layout or {}).get("materials") or {}).items():
+        room.setdefault("materials", {})[k] = {**(room["materials"].get(k) or {}), **v}
+    extra = (layout or {}).get("fixtures") or []
+    if not extra:
+        return room
+    by_id = {f.get("id"): f for f in extra if f.get("id")}
+    merged = [by_id.pop(f["id"]) if f.get("id") in by_id else f for f in room.get("fixtures", [])]
+    merged += [f for f in extra if not f.get("id") or f["id"] in by_id]
+    room["fixtures"] = [f for f in merged if not f.get("remove")]
     return room
 
 
@@ -132,9 +188,11 @@ def point_in_poly(p, poly):
 
 
 def ceiling_z(room, x, y):
-    """Ceiling height at plan point (x, y): the lowest downstand over it (flat, or sloped along x or y), else the top."""
+    """Ceiling height at plan point (x, y): the lowest downstand over it (flat, or sloped along x or y), else the top.
+    In an open-air space (`ceiling.open`) downstands are the covered parts (a roof, a pergola, a sail) and everywhere
+    else is open sky: math.inf."""
     c = room["ceiling"]
-    z = c["top"]
+    z = math.inf if c.get("open") else c["top"]
     for d in c.get("downstands", []):
         if "rect" in d:
             x0, y0, x1, y1 = d["rect"]

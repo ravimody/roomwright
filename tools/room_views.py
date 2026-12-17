@@ -43,7 +43,7 @@ OX, OY = room["scan"]["alignedOrigin"]
 xs = [p[0] for p in room["outline"]]
 ys = [p[1] for p in room["outline"]]
 X0, Y0, RX, RY = min(xs), min(ys), max(xs), max(ys)  # a draft outline may start below 0
-TOP = room["ceiling"]["top"] + 0.1
+TOP = roomframe.normalize_room(room)["ceiling"]["top"] + 0.1  # an open-air space: its tallest wall, edge or cover
 PAD, PX = 0.4, 150
 OUT = Path("renders/views")
 OUT.mkdir(parents=True, exist_ok=True)

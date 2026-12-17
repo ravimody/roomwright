@@ -84,7 +84,10 @@ def _render(room, layout, lighting, view, samples, res, device, meter_layout=Non
     os.environ["CYCLES_DEVICE"] = device  # render_photoreal enables OptiX/CUDA when this is GPU
     tag = f"job-{lighting}-{view}"
     t0 = time.time()
-    rp.render(layout, samples, [view], res, lighting, tag, meter_layout=meter_layout)
+    try:
+        rp.render(layout, samples, [view], res, lighting, tag, meter_layout=meter_layout)
+    except SystemExit as e:  # Modal treats SystemExit as a dead container and the caller never hears back
+        raise RuntimeError(f"render failed: {e.code}") from None
     out = Path(f"/repo/rooms/{room}/renders/photoreal/{tag}/{view}.png")
     return out.read_bytes(), time.time() - t0
 
@@ -128,9 +131,10 @@ PRICE_PER_HOUR = {"L4": 0.80, "T4": 0.59, "CPU": 0.38}  # approx. Modal list pri
 
 @app.local_entrypoint()
 def main(room: str = "", layout: str = "", probe_gpu: bool = False, lighting: str = "standard", views: str = "", samples: int = 48,
-         res: str = "1400x875", tag: str = "", gpu: str = "L4", batch: str = ""):
+         res: str = "1400x875", tag: str = "", gpu: str = "L4", batch: str = "", deadline: int = 30):
     """--batch sets.json renders many sets in ONE run (all views in parallel). Separate `modal run` processes at the
-    same time tend to hang, so batch instead: [{"room", "layout", "lighting", "views", "tag"}, ...]."""
+    same time tend to hang, so batch instead: [{"room", "layout", "lighting", "views", "tag"}, ...].
+    --deadline: minutes to wait for the whole batch (GPU queue included); views not back by then are reported as failed."""
     import json
 
     if probe_gpu:
@@ -152,6 +156,15 @@ def main(room: str = "", layout: str = "", probe_gpu: bool = False, lighting: st
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", st.get("room") or "") or not (ROOMS / st["room"] / "room.json").exists():
             sys.exit(f"unknown room {st.get('room')!r}: give --room (or \"room\" per set) naming a folder in rooms/")
     jobs, folders = [], []
+    for st in sets:  # check names here, before uploading and waiting for GPUs
+        cams = json.loads((ROOMS / st["room"] / "room.json").read_text())["cameras"]
+        lay = st.get("layout") or ""
+        lp = Path(lay) if lay.endswith(".json") else Path("layouts") / f"{lay}.json"
+        if not (ROOMS / st["room"] / lp).is_file():
+            have = ", ".join(sorted(p.stem for p in (ROOMS / st["room"] / "layouts").glob("*.json")))
+            sys.exit(f"no layout {lay!r} in {st['room']}; layouts: {have}")
+        if bad := [v for v in (st.get("views") or "").split(",") if v and v not in cams]:
+            sys.exit(f"unknown view(s) {', '.join(bad)} in {st['room']}; views: {', '.join(cams)}")
     for st in sets:
         vs = st.get("views") or ",".join(json.loads((ROOMS / st["room"] / "room.json").read_text())["cameras"])
         lt, tg = st.get("lighting", "standard"), st.get("tag", "")
@@ -164,7 +177,33 @@ def main(room: str = "", layout: str = "", probe_gpu: bool = False, lighting: st
     total_s = 0.0
     failed = []
     # return_exceptions: a container that dies (it happens) costs one view, not the whole batch
-    results = fn.starmap(jobs, return_exceptions=True)
+    import queue
+    import threading
+
+    done = queue.Queue()
+
+    def collect():
+        try:
+            for i, r in enumerate(fn.starmap(jobs, return_exceptions=True)):
+                done.put((i, r))
+        except Exception as e:
+            done.put((None, e))
+        done.put((None, None))
+
+    threading.Thread(target=collect, daemon=True).start()
+    results: list = [TimeoutError(f"not back within --deadline {deadline} min")] * len(jobs)
+    end = time.time() + deadline * 60
+    while True:
+        try:
+            i, r = done.get(timeout=max(0.1, end - time.time()))
+        except queue.Empty:
+            print(f"deadline: {sum(isinstance(r, TimeoutError) for r in results)} view(s) not back after {deadline} min")
+            break
+        if i is None:
+            if r is not None:
+                results = [r if isinstance(x, TimeoutError) else x for x in results]
+            break
+        results[i] = r
     for (rm, lay, L, v, *_), folder, res in zip(jobs, folders, results):
         if isinstance(res, BaseException):
             failed.append(f"{rm} {lay} {L} {v}")
@@ -182,3 +221,5 @@ def main(room: str = "", layout: str = "", probe_gpu: bool = False, lighting: st
     est = total_s / 3600 * PRICE_PER_HOUR[gpu]
     print(f"{len(jobs)} views, wall {wall:.0f}s, render time {total_s:.0f}s, est. cost ${est:.2f} "
           f"(+ container start-up, ~10–30 s each)")
+    if failed:
+        sys.exit(1)

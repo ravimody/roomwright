@@ -6,12 +6,12 @@ These apply to agents working **on the engine** (this repo) and, through `.roomw
 Agents that follow `@path` imports (Claude Code) load these automatically; every other agent: read them first.
 - @ARCHITECTURE.md — how the engine works and why
 - @COOKBOOK.md — the pipeline step by step, and best practices
-- On demand: `docs/QUICKSTART.md`, `docs/DESIGN_GUIDE.md`, `docs/MODELING.md`, `docs/TOOLS.md`, `docs/DATA.md`, `docs/AGENT_SETUP.md` (agent sandboxes), `docs/PERSONAS.md` (who the docs must work for)
+- On demand: `docs/QUICKSTART.md`, `docs/DESIGN_GUIDE.md`, `docs/MODELING.md`, `docs/TOOLS.md`, `docs/DATA.md`, `docs/AGENT_SETUP.md` (agent sandboxes), `docs/PACKAGE.md` (room capture packages), `docs/PERSONAS.md` (who the docs must work for)
 
 ## Principles
 - **Engine and lessons are generic; a household and its rooms are data.** Code in `tools/`, `editor/` and `server.py` never names a room (a test enforces it). Room geometry, materials, lights, cameras, scenes, furniture and flow paths live in `rooms/<room>/`; household preferences in `HOUSEHOLD.md`.
 - **Measure, then verify.** At standard and verified depth ([COOKBOOK](COOKBOOK.md#how-much-to-do)), when a room has a scan, run `geometry-check <layout>` after any geometry or layout change and fix or explain every `CHECK` item before showing renders; measure fixes from the scan (height maps, `wall-profile`), never by eye. Without a scan, or on a quick pass, say what wasn't verified.
-- **Choices, not one answer.** Give a recommendation with reasons and as many rendered alternatives as the person wants; adopt the person's edits as the new baseline.
+- **Choices, not one answer.** Give a recommendation with reasons and as many rendered alternatives as the person wants; adopt the person's edits as the new baseline. Before rendering a report set, run `view-check <proposal> --compare <today>` and fix every `CHECK` pair (a today side of bare wall, no change in view).
 - Read the room's `style` and `sourcing` before proposing anything. Design advice comes from `docs/DESIGN_GUIDE.md`: guidance to explain and offer, never rules; `HOUSEHOLD.md` and the room's style override it, and options include at least one beyond the safe default.
 - Product sizes come from spec sheets; check depth and height against soffits, keep-clear zones and door swings.
 

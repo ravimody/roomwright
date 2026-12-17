@@ -39,14 +39,18 @@ the room; plan labels, not compass directions: [COOKBOOK](../COOKBOOK.md#accurac
 | `box` (default) | `size: [w, d, h]`, `bevel` (edge round-over, m, default 0.004) | the centre |
 | `cylinder` | `r`, `h`, `axis` (`z` upright, `x` or `y` lying), `open` | the centre |
 | `cone` | `r0` (bottom), `r1` (top), `h`, `axis`, `open` (a lampshade) | the centre |
-| `sphere` | `r`, `scale: [sx, sy, sz]` (an ellipsoid: a pillow, a pouf, a canopy) | the centre |
+| `sphere` | `r`, `scale: [sx, sy, sz]` (an ellipsoid: a pouf, a canopy, a globe) | the centre |
+| `cushion` | `size: [w, d, h]`, `puff` (0 a crisp box cushion, 1 a plump throw pillow whose faces bulge to a seam; default 0.6). The thinnest side is the one that bulges (seat and back cushions, throw pillows, bed pillows, a mattress, poufs, floor cushions) | the centre |
+| `drape` | `path: [[y, z], ...]` (the line the cloth lies along, from `at`), `w` (its width, along x), `along: "x"` (the path runs along x instead, width along y), `ripple` (fold depth where it hangs, default 0.012 m), `t` (thickness, default 0.008 m). A throw over a sofa arm, a tablecloth, a runner, a curtain panel (a made bed is `bedding`) | the base |
+| `bedding` | `size: [w, d, h]` of the mattress, and optionally `style` (`duvet`, puffy, the default; `coverlet` or `tailored`, thin and crisp; `rumpled` or `casual`, deeper folds, folded back further on a slant), `drop` (how far the cover hangs below the mattress top; default 0.25 m duvet, 0.3 coverlet; 0 just covers the top), `floor` (the height it can't hang below: the top of a platform wider than the mattress; default 0, the floor), `foldBack` (the turned-down sheet at the head, default 0.35 m, 0 for none), `pillows` (0–4, default 2, sized for the mattress width; 3 and 4 add accent pillows in front), `throw` and `skirt` (`true` or a material: a folded throw across the foot, a pleated bedskirt to the floor), `ripple`; materials `material` (the cover), `sheet` (mattress, sheet, pillows), `pillow`, `accent`. The soft goods of a made bed, worked out from the mattress so they always sit on it: the frame is ordinary parts around it | the centre of the mattress's underside (on the slats, platform, box spring or floor) |
 | `lathe` | `profile: [[radius, height], ...]` from the bottom up, turned about the vertical axis (turned legs, vases, lamp bases, shades); `open` | the base |
 | `extrude` | `points: [[x, y], ...]` (a plan outline around `at`), `h` (shaped tops, a kidney desk, a D-shaped seat) | the base |
 
 Every part also takes:
 
 - `rot: [rx, ry, rz]`: degrees about x, then y, then z (a back post leaning back is `rx` negative).
-- `mirror: "x" | "y" | "xy"`: draw it again mirrored across the item's centre line(s), so one leg entry makes four.
+- `mirror: "x" | "y" | "xy"`: draw it again mirrored across the item's centre line(s), so one leg entry makes four
+  (not `bedding`).
 - `material`: a name from the entry's `materials`, or a `"#rrggbb"` colour; without it, the item's `color`.
 - `seg`: segments around round shapes (default 32). A `cone` with `seg: 4` and `rot: [0, 0, 45]` is a square tapered leg.
 - `name` and `role`. `role: "shade"` makes the item a light: a bulb goes in the middle of that part, its output set by the entry's `light` (`lumens`, `kelvin`, dimmer; without it the room's usual bulb or a default is used and reported as ASSUMED). Fixtures without a shade work the same way: make the visible diffuser the `shade` part (a dome, a flat panel, a tube, or a small sphere for a bare bulb) with a `shade` material, so it glows and the bulb inside lights the room.
@@ -111,23 +115,26 @@ A side chair with a leaning back (`seatH` lets it tuck under a table):
 }
 ```
 
-A three-seat sofa, 210 cm (83 in) wide, with seat and back cushions:
+A three-seat sofa, 210 cm (83 in) wide, with seat and back cushions, two throw pillows and a throw over one arm. Soft things are `cushion` and `drape` parts, not boxes or squashed spheres: a box reads as foam blocks and a flattened sphere as a floating disc.
 
 ```json
 {
   "sofa_3seat": {
     "name": "Three-seat sofa, 210 cm", "category": "Seating", "model": "parts",
     "w": 2.1, "d": 0.94, "h": 0.84, "color": "#7d8a8f", "seatH": 0.46,
-    "materials": {"fabric": {"hex": "#7d8a8f", "kind": "fabric"}, "legs": {"hex": "#3b2a1e", "kind": "wood"}},
+    "materials": {"fabric": {"hex": "#7d8a8f", "kind": "fabric"}, "legs": {"hex": "#3b2a1e", "kind": "wood"},
+                  "accent": {"hex": "#b5733e", "kind": "fabric"}, "throw": {"hex": "#e8e1d3", "kind": "fabric"}},
     "parts": [
       {"name": "leg", "shape": "cylinder", "r": 0.02, "h": 0.06, "at": [0.985, 0.4, 0.03], "mirror": "xy", "material": "legs"},
       {"name": "base", "size": [2.06, 0.9, 0.3], "at": [0, 0.01, 0.21], "bevel": 0.02, "material": "fabric"},
       {"name": "arm", "size": [0.2, 0.94, 0.58], "at": [0.95, 0, 0.35], "bevel": 0.04, "mirror": "x", "material": "fabric"},
       {"name": "back", "size": [1.7, 0.22, 0.48], "at": [0, 0.36, 0.6], "bevel": 0.03, "material": "fabric"},
-      {"name": "seat cushion", "size": [0.56, 0.7, 0.12], "at": [0.57, -0.1, 0.42], "bevel": 0.03, "mirror": "x", "material": "fabric"},
-      {"name": "seat cushion", "size": [0.56, 0.7, 0.12], "at": [0, -0.1, 0.42], "bevel": 0.03, "material": "fabric"},
-      {"name": "back cushion", "size": [0.56, 0.16, 0.36], "at": [0.57, 0.17, 0.66], "rot": [-10, 0, 0], "bevel": 0.04, "mirror": "x", "material": "fabric"},
-      {"name": "back cushion", "size": [0.56, 0.16, 0.36], "at": [0, 0.17, 0.66], "rot": [-10, 0, 0], "bevel": 0.04, "material": "fabric"}
+      {"name": "seat cushion", "shape": "cushion", "puff": 0.25, "size": [0.56, 0.7, 0.13], "at": [0.57, -0.1, 0.42], "mirror": "x", "material": "fabric"},
+      {"name": "seat cushion", "shape": "cushion", "puff": 0.25, "size": [0.56, 0.7, 0.13], "at": [0, -0.1, 0.42], "material": "fabric"},
+      {"name": "back cushion", "shape": "cushion", "puff": 0.4, "size": [0.56, 0.17, 0.38], "at": [0.57, 0.17, 0.66], "rot": [-10, 0, 0], "mirror": "x", "material": "fabric"},
+      {"name": "back cushion", "shape": "cushion", "puff": 0.4, "size": [0.56, 0.17, 0.38], "at": [0, 0.17, 0.66], "rot": [-10, 0, 0], "material": "fabric"},
+      {"name": "throw pillow", "shape": "cushion", "puff": 1, "size": [0.45, 0.14, 0.45], "at": [0.66, 0.06, 0.66], "rot": [-14, 0, 10], "mirror": "x", "material": "accent"},
+      {"name": "throw", "shape": "drape", "along": "x", "w": 0.5, "path": [[0.8, 0.5], [0.86, 0.655], [1.05, 0.655], [1.07, 0.25]], "at": [0, -0.08, 0], "ripple": 0.02, "material": "throw"}
     ]
   }
 }
@@ -172,7 +179,38 @@ A bookcase, 90 × 30 × 180 cm (35 × 12 × 71 in), with four shelves:
 }
 ```
 
-A bed with an upholstered headboard for a 160 × 200 cm mattress (63 × 79 in; the head is at the back, +y). Mattress sizes and their names differ by country (140 × 200 and 160 × 200 cm are common doubles in Europe; the same name can mean different sizes elsewhere): use the person's mattress size.
+Beds: model the frame with ordinary parts and put one `bedding` part on it for the mattress and everything on it.
+Give it the mattress size and where the mattress's underside sits (the platform, slats or box spring top, or the floor);
+it builds the mattress, the cover over the top and down the sides and foot with soft corners, and pillows sized for the
+width, so nothing floats or sinks into the frame. Don't hand-write `drape` paths for a duvet. Mattress sizes and their
+names differ by country (a US queen is 152 × 203 cm, 60 × 80 in; 140 × 200 and 160 × 200 cm are common doubles in
+Europe): use the person's mattress size. The head is at the back (+y).
+
+A low platform bed for a 152 × 203 cm mattress, with a puffy duvet and a throw. The platform is wider than the mattress,
+so `floor` is its top: the duvet stops on it instead of passing through it:
+
+```json
+{
+  "platform_bed_queen": {
+    "name": "Low platform bed, queen", "category": "Beds", "model": "parts",
+    "w": 1.68, "d": 2.12, "h": 0.8, "color": "#c9aa86",
+    "materials": {"oak": {"hex": "#c9aa86", "kind": "wood"}, "plinth": {"hex": "#5a4636", "kind": "wood"},
+                  "duvet": {"hex": "#c9b89c", "kind": "fabric"}, "sheet": {"hex": "#f4efe6", "kind": "fabric"},
+                  "throw": {"hex": "#7d6a58", "kind": "fabric"}},
+    "parts": [
+      {"name": "plinth", "size": [1.5, 1.9, 0.14], "at": [0, -0.05, 0.07], "material": "plinth"},
+      {"name": "platform", "size": [1.68, 2.08, 0.1], "at": [0, -0.02, 0.19], "bevel": 0.01, "material": "oak"},
+      {"name": "headboard", "size": [1.68, 0.05, 0.56], "at": [0, 1.035, 0.52], "bevel": 0.01, "material": "oak"},
+      {"name": "bedding", "shape": "bedding", "size": [1.52, 2.03, 0.25], "at": [0, -0.02, 0.24], "floor": 0.24,
+       "throw": "throw", "material": "duvet", "sheet": "sheet"}
+    ]
+  }
+}
+```
+
+A bed with an upholstered headboard for a 160 × 200 cm mattress (63 × 79 in), made with a tailored coverlet and four
+pillows. On a box spring, add `"skirt": true` for a bedskirt; an antique or spindle frame is turned posts (`lathe`) and
+rails around the same `bedding` part:
 
 ```json
 {
@@ -180,15 +218,31 @@ A bed with an upholstered headboard for a 160 × 200 cm mattress (63 × 79 in; t
     "name": "Bed for a 160 x 200 cm mattress, upholstered headboard", "category": "Beds", "model": "parts",
     "w": 1.73, "d": 2.15, "h": 1.2, "color": "#8c8577",
     "materials": {"upholstery": {"hex": "#8c8577", "kind": "fabric"}, "sheet": {"hex": "#f2f0ea", "kind": "fabric"},
-                  "duvet": {"hex": "#d9d4c7", "kind": "fabric"}, "wood": {"hex": "#4a3626", "kind": "wood"}},
+                  "cover": {"hex": "#d9d4c7", "kind": "fabric"}, "accent": {"hex": "#7a8b99", "kind": "fabric"},
+                  "wood": {"hex": "#4a3626", "kind": "wood"}},
     "parts": [
       {"name": "leg", "shape": "cylinder", "r": 0.03, "h": 0.1, "at": [0.8, 0.95, 0.05], "mirror": "xy", "material": "wood"},
       {"name": "frame", "size": [1.73, 2.07, 0.25], "at": [0, -0.04, 0.225], "bevel": 0.02, "material": "upholstery"},
       {"name": "headboard", "size": [1.73, 0.08, 1.2], "at": [0, 1.035, 0.6], "bevel": 0.03, "material": "upholstery"},
-      {"name": "mattress", "size": [1.6, 2.0, 0.28], "at": [0, -0.04, 0.49], "bevel": 0.04, "material": "sheet"},
-      {"name": "duvet", "size": [1.68, 1.5, 0.06], "at": [0, -0.32, 0.66], "bevel": 0.03, "material": "duvet"},
-      {"name": "pillow", "shape": "sphere", "r": 0.33, "scale": [1, 0.75, 0.25], "at": [0.4, 0.72, 0.71], "mirror": "x", "material": "sheet"}
+      {"name": "bedding", "shape": "bedding", "size": [1.6, 2.0, 0.28], "at": [0, -0.03, 0.35], "style": "coverlet",
+       "pillows": 4, "material": "cover", "sheet": "sheet", "accent": "accent"}
     ]
+  }
+}
+```
+
+A mattress on the floor, casually made (`at` z 0; the cover stops at the floor by itself). A bunk, a crib or a daybed
+is the same part with `drop: 0` (the cover just covers the top, inside the rails) or a short drop, and `rot` turns it
+(a daybed's head against one arm is `"rot": [0, 0, 90]`):
+
+```json
+{
+  "floor_bed": {
+    "name": "Mattress on the floor, 152 x 203 cm", "category": "Beds", "model": "parts",
+    "w": 1.62, "d": 2.12, "h": 0.6, "color": "#b9b3a6",
+    "materials": {"cover": {"hex": "#b9b3a6"}, "sheet": {"hex": "#e9e4da"}, "accent": {"hex": "#9a6a4a"}},
+    "parts": [{"name": "bedding", "shape": "bedding", "size": [1.52, 2.03, 0.18], "at": [0, -0.02, 0], "style": "rumpled",
+               "pillows": 3, "material": "cover", "sheet": "sheet", "accent": "accent"}]
   }
 }
 ```
@@ -201,7 +255,7 @@ Floor seating: a cushion and a low table (`seatH` marks the cushion as a seat, s
     "name": "Floor cushion, 55 x 60 cm", "category": "Seating", "model": "parts",
     "w": 0.55, "d": 0.6, "h": 0.08, "color": "#8a6d4f", "seatH": 0.08,
     "materials": {"fabric": {"hex": "#8a6d4f", "kind": "fabric"}},
-    "parts": [{"name": "cushion", "size": [0.55, 0.6, 0.08], "at": [0, 0, 0.04], "bevel": 0.025, "material": "fabric"}]
+    "parts": [{"name": "cushion", "shape": "cushion", "puff": 0.35, "size": [0.55, 0.6, 0.09], "at": [0, 0, 0.045], "material": "fabric"}]
   },
   "low_table": {
     "name": "Low table, 120 x 75 cm, 33 cm high", "category": "Tables", "model": "parts",
@@ -232,6 +286,51 @@ the shade, an LED panel a thin `box` diffuser, a tube or batten light a lying `c
   }
 }
 ```
+
+Outdoors, the same parts cover most pieces. A market umbrella through a table (`on` the table in the layout) is an
+open 8-sided `cone`; `baseW`/`baseD` keep its footprint to the pole, so the canopy doesn't collide with the chairs:
+
+```json
+{
+  "market_umbrella": {
+    "name": "Market umbrella, 2.7 m", "category": "Shade", "model": "parts",
+    "w": 2.7, "d": 2.7, "h": 2.45, "baseW": 0.06, "baseD": 0.06, "color": "#c9b89a",
+    "materials": {"canvas": {"hex": "#c9b89a", "kind": "fabric"}, "pole": {"hex": "#3b2c20", "kind": "wood"}},
+    "parts": [
+      {"name": "pole", "shape": "cylinder", "r": 0.019, "h": 2.4, "at": [0, 0, 1.2], "material": "pole"},
+      {"name": "canopy", "shape": "cone", "r0": 1.35, "r1": 0.04, "h": 0.42, "at": [0, 0, 2.17], "material": "canvas", "open": true, "seg": 8}
+    ]
+  }
+}
+```
+
+A string of festoon lights is one lit item: each bulb is a `shade` part (the item's lumens are split across them), on
+a thin cable. Place it with `z` at its hanging height and `rot` along the run; `scanVisible: false` because a scan sees
+only a few dots of it. A sagging string is the same with the bulbs and cable pieces on a curve:
+
+```json
+{
+  "festoon_string": {
+    "name": "Festoon string, 5 bulbs on 2 m", "category": "Lighting", "model": "parts", "scanVisible": false,
+    "w": 2.0, "d": 0.08, "h": 0.12, "color": "#1b1b1b", "light": {"lumens": 600, "kelvin": 2400},
+    "materials": {"cable": {"hex": "#1b1b1b", "kind": "paint"}, "bulb": {"hex": "#fff3dc", "kind": "glow"}},
+    "parts": [
+      {"name": "cable", "shape": "cylinder", "r": 0.004, "h": 2.0, "axis": "x", "at": [0, 0, 0.11], "material": "cable"},
+      {"name": "bulb", "shape": "sphere", "r": 0.03, "at": [-0.8, 0, 0.06], "material": "bulb", "role": "shade"},
+      {"name": "bulb", "shape": "sphere", "r": 0.03, "at": [-0.4, 0, 0.06], "material": "bulb", "role": "shade"},
+      {"name": "bulb", "shape": "sphere", "r": 0.03, "at": [0, 0, 0.06], "material": "bulb", "role": "shade"},
+      {"name": "bulb", "shape": "sphere", "r": 0.03, "at": [0.4, 0, 0.06], "material": "bulb", "role": "shade"},
+      {"name": "bulb", "shape": "sphere", "r": 0.03, "at": [0.8, 0, 0.06], "material": "bulb", "role": "shade"}
+    ]
+  }
+}
+```
+
+Fixed outdoor structures aren't catalog items: a roof over part of a deck, a pergola or a shade sail is a covered part
+of an open space's ceiling (a `downstand` with a `cover` and `posts`), and a pool is a `pool` fixture with its water,
+depth and coping; railings, balustrades, fences and hedges along the edge are `perimeter` entries. All three are in
+`room.json` ([COOKBOOK](../COOKBOOK.md#outdoor-and-in-between-spaces)). Freestanding pieces (a sail on its own posts, a
+pool-fence panel, a planter screen) are catalog items like any other.
 
 ## Model files (`glb`)
 

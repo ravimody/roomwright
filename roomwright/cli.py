@@ -5,6 +5,9 @@
   roomwright serve [--root DIR]   the layout editor for the rooms in DIR (default: the current repo)
   roomwright new-room NAME [SCAN] rooms/NAME/ from the template; with a scan, plus the first automatic pass (align, map,
                                 views, furniture)
+  roomwright import PACKAGE [--name NAME]
+                                a room capture package (.roomwright.zip or its folder; docs/PACKAGE.md) as rooms/NAME/:
+                                room.json and an as-scanned layout from RoomPlan, the mesh, photo cameras, the brief
   roomwright doctor [--full]      check uv, git-lfs, node, Python 3.11 / bpy, Chrome, Modal
   roomwright docs [--sync DIR]    print where the engine docs are, or copy them into DIR (default .roomwright) for agents
   roomwright init [DIR]           start a household repo: rooms/, HOUSEHOLD.md, AGENTS.md (read by Claude Code, Codex,
@@ -51,7 +54,7 @@ def tool_path(name):
     name = name.replace("-", "_")
     for ext in (".py", ".mjs", ".sh"):
         p = TOOLS / f"{name}{ext}"
-        if p.exists() and p.name not in ("roomframe.py", "blender_models.py", "measure_common.py", "sandbox_guard.py"):
+        if p.exists() and p.name not in ("roomframe.py", "blender_models.py", "measure_common.py", "sandbox_guard.py", "roomgraph.py"):
             return p
     return None
 
@@ -85,7 +88,7 @@ def run_tool(p, args):
 def cmd_list():
     width = max(len(p.stem) for p in TOOLS.iterdir())
     for p in sorted(TOOLS.iterdir()):
-        if p.suffix in (".py", ".mjs", ".sh") and p.name not in ("roomframe.py", "blender_models.py", "measure_common.py", "sandbox_guard.py"):
+        if p.suffix in (".py", ".mjs", ".sh") and p.name not in ("roomframe.py", "blender_models.py", "measure_common.py", "sandbox_guard.py", "roomgraph.py"):
             print(f"  {p.stem.replace('_', '-'):{width}s}  {describe(p)}")
 
 
@@ -105,6 +108,16 @@ def cmd_new_room(args):
     if not rooms.is_dir():
         sys.exit("roomwright new-room: run it from your repo's root (the folder with rooms/); `roomwright init` creates one")
     return run(["bash", str(TOOLS / "new_room.sh"), *args], env={**os.environ, "ROOMS_DIR": str(rooms)})
+
+
+def cmd_import(args):
+    """Import a room capture package into the household's rooms/ (tools/package_import.py)."""
+    if "--rooms-dir" not in args:
+        rooms = Path.cwd() / "rooms"
+        if not rooms.is_dir():
+            sys.exit("roomwright import: run it from your household folder (the one with rooms/); `roomwright init` creates one")
+        args = [*args, "--rooms-dir", str(rooms)]
+    return run_tool(TOOLS / "package_import.py", args)
 
 
 def sync_docs(dest):
@@ -306,7 +319,7 @@ def main(argv=None):
         print(f"roomwright {__version__} ({ENGINE})")
         return 0
     special = {"list": lambda a: cmd_list() or 0, "serve": cmd_serve, "new-room": cmd_new_room, "new_room": cmd_new_room,
-               "docs": cmd_docs, "init": cmd_init, "demo": cmd_demo}
+               "docs": cmd_docs, "init": cmd_init, "demo": cmd_demo, "import": cmd_import}
     if cmd in special:
         return special[cmd](args)
     p = tool_path(cmd)

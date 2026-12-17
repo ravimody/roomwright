@@ -67,11 +67,12 @@ obj.rotation_mode = "XYZ"  # glTF import defaults to QUATERNION, which ignores r
 obj.rotation_euler = Euler((0, 0, math.radians(-theta)))
 bpy.ops.object.transform_apply(rotation=True)
 
-# floor = dominant up-facing height
+# floor = the lowest strong up-facing level: in a small, furnished room (a bathroom, a kitchen) a tub rim or worktops can
+# show more up-facing area than the floor, so take the lowest level with at least 40% of the largest one's area
 n, a, c, v = tri_geom()
 up = n[:, 2] > 0.9
 hh, ee = np.histogram(c[up, 2], bins=200, weights=a[up])
-floor = ee[np.argmax(hh)] + (ee[1] - ee[0]) / 2
+floor = ee[np.argmax(hh >= 0.4 * hh.max())] + (ee[1] - ee[0]) / 2
 lo = np.percentile(v[:, :2], 0.5, axis=0)
 obj.location = Vector((-lo[0], -lo[1], -floor))
 bpy.ops.object.transform_apply(location=True)

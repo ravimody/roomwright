@@ -71,6 +71,14 @@ def test_white_balance_keeps_some_warmth():
     assert 2700 < wb < 6504
 
 
+def test_white_balance_shift():
+    auto = ph.adapted_white_balance(2700)
+    assert ph.white_balance_shift(auto, auto) == pytest.approx(0)
+    assert ph.white_balance_shift(3800, auto) > ph.WB_WARN_MIRED  # a 4000 K bulb's setting on 2700 K bulbs: sepia
+    assert ph.white_balance_shift(2700, auto) < 0  # fully neutralised: cooler than a phone
+    assert abs(ph.white_balance_shift(2900, auto)) < ph.WB_WARN_MIRED
+
+
 def test_sun_and_sky():
     alt, az = ph.solar_position(40, 172, 12)  # June solstice, solar noon, 40 N
     assert alt == pytest.approx(73.4, abs=0.5) and az == pytest.approx(180, abs=0.5)

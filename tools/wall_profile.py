@@ -24,7 +24,7 @@ import numpy as np
 import trimesh
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from measure_common import ceiling_z
+from measure_common import headroom
 
 from roomframe import extents, room_json, scan_mesh
 
@@ -70,7 +70,7 @@ if a.heights:
     Z = [float(v) for v in a.heights.split(",")]
 else:  # 0.3 m up to 5 cm under the lowest ceiling over the probe points
     room = room_json()
-    zc = min(ceiling_z(room, *((s, c - sgn * a.inset) if ax == "y" else (c - sgn * a.inset, s))) for s, c in zip(ss, cs))
+    zc = min(headroom(room, *((s, c - sgn * a.inset) if ax == "y" else (c - sgn * a.inset, s))) for s, c in zip(ss, cs))
     Z = [round(float(v), 2) for v in np.linspace(0.3, zc - 0.05, 10)]
 origins, dirs, cols = [], [], []
 for s, c in zip(ss, cs):

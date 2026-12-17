@@ -40,6 +40,79 @@ Steps (each is also runnable on its own; see COOKBOOK.md section 2):
 Then by hand: doors/windows/fixtures in room.json, map furniture blobs to catalog types, cameras, style.
 ```
 
+### package_import.py
+
+```text
+Import a room capture package (docs/PACKAGE.md: a `.roomwright.zip` or its folder) as a new room.
+
+Usage (from the household folder, the one holding rooms/; `roomwright import` runs this):
+  uv run tools/package_import.py <package.roomwright.zip | folder> [--name NAME] [--rooms-dir rooms]
+  uv run tools/package_import.py <package> --name NAME --cameras-only    (redo the photo cameras of an imported room)
+
+What it does:
+  1. checks package.json (format, version; a newer major version is refused) and unpacks the zip safely (no paths
+     outside the package, no links, at most --max-mb unpacked);
+  2. creates rooms/<name>/ from the template and converts capture/roomplan.json (roomplan_import.py) into room.json
+     and layouts/as-scanned.json;
+  3. puts capture/mesh.glb in scan/scan_raw.glb, with scan/scan_aligned.glb and scan/alignment.json in the room frame,
+     so geometry_check, ceiling_compare and the other scan tools line up;
+  4. copies the photos to photos/originals/ and makes each posed photo a camera `photo-NN` (eye, target, lens, roll,
+     photo) in room.json, so photo_compare, color_match and light_match work at once;
+  5. writes brief.json (goals, notes, style, what the scan missed) into the room's README and keeps the package's own
+     files in capture/;
+  6. validates the room and prints a summary and the next steps.
+
+Open-plan areas and outdoor spaces (`space`: "open" or "outdoor" in package.json or brief.json) are imported as
+spaces with open sides: the edge comes from RoomPlan's floor, else `capture.boundary`, else the mesh near the floor;
+scanned walls stay walls. Outdoors the ceiling is open and the sky clear.
+
+A capture that can't become a room (no RoomPlan file, or no closed outline) still imports as a mesh-only room: the
+mesh is in scan/scan_raw.glb, and the printed steps map it (`roomwright new-room`) and then place the photo cameras
+(`--cameras-only`). Without a mesh either, the room is measured by hand (COOKBOOK, "Without a scan").
+--cameras-only recomputes the cameras from room.json `scan` (rotationYDeg, position), so run it again after moving
+the room's origin.
+```
+
+### roomplan_import.py
+
+```text
+Convert an Apple RoomPlan `CapturedRoom` (its Codable JSON) into a draft room.json and an as-scanned layout.
+
+Usage, from inside rooms/<room>/ (or with --out):
+  uv run ../../tools/roomplan_import.py <roomplan.json> [--name "Room name"] [--out DIR] [--force]
+
+Writes room.json (outline, ceiling, doors, windows, openings, fixtures, assumed downlights, scenes) and
+layouts/as-scanned.json (each scanned object as a generic catalog type at its scanned size). `roomwright import`
+runs this on a room capture package (docs/PACKAGE.md) and also places the mesh and the photos; use this tool on its
+own for a bare RoomPlan export.
+
+RoomPlan works in ARKit world space: metres, y up, right-handed. Surfaces (walls, doors, windows, openings, floors)
+and objects each carry a 4x4 `transform` (simd_float4x4, encoded as 16 floats column by column) whose translation is
+the element's centre, and `dimensions` [x, y, z] in the element's own frame: a wall is [length, height, 0], an object
+[width, height, depth], and an object's local +z is its front. Plan coordinates here are x = world x, y = -world z
+(looking down, y "north"), then turned so the chosen room's main walls run along the axes and moved so the south-west
+corner of its bounding box is the origin. The transform is kept in room.json `source` (rotationDeg, offset, floorY).
+
+What the converter does, in order:
+1. `parse`: read and check every element (finite numbers, sizes in metres, at most LIMIT elements of a kind).
+2. `roomgraph.find_rooms`: the rooms are the closed loops of the wall graph; a multi-room scan keeps its largest room.
+   Overlapping wall pieces (one wall scanned twice) are merged; a short unscanned stretch is closed along the floor
+   polygon, and a room that is mostly guesswork is refused as partial.
+3. Doors, windows and openings go on the edge that lies on their parent wall.
+4. Objects keep RoomPlan's front and size, mapped to a generic type in shared/catalog.json.
+5. Assumed ceiling downlights and two scenes (day, evening), so a room without windows isn't dark.
+
+Open spaces (`space`): an open-plan area ("open") or an outdoor space ("outdoor") isn't a closed loop of walls. Its
+edge comes from RoomPlan's floor, else a `boundary` the capture app recorded, else a hull of the mesh near the floor;
+edges with a scanned wall along them stay walls and the rest are open sides. Indoors an open side is a wide cased
+opening (`style: opening`, with the usual hint of the space beyond) under the scanned ceiling; outdoors it is a
+`perimeter` element of kind `open`, the ceiling is `open` (no lid) and the sky is clear.
+
+A scan that can't become a room raises `ScanError`, whose `reason` is one of no_walls, too_small, partial, invalid and
+whose message says what to do. The returned notes say what was unusual about this scan (in metres and feet); the
+full trail is in room.json `source.diagnostics`.
+```
+
 ### validate_room.py
 
 ```text
@@ -49,7 +122,8 @@ the renderer, a layout item whose type no catalog defines renders as a grey box,
 
 Usage:
   uv run ../../tools/validate_room.py            (from inside rooms/<room>/)
-  uv run tools/validate_room.py --all            (from the repo root: every room, plus the shared and household catalogs)
+  uv run tools/validate_room.py --all            (from the repo root: every room, plus the eval rooms in evals/rooms/ and the
+                                                 shared and household catalogs)
 
 Prints ERROR and WARN lines; exits 1 if there is any error.
 ```
@@ -100,7 +174,7 @@ Usage: uv run ../../tools/align_and_render.py [--] <in.glb> <out_dir>   (multi-m
 Automatically map a room from its aligned scan: outline, ceiling levels, openings. Clutter-robust.
 
 Run from inside rooms/<room>/ after align_and_render.py (needs scan/scan_aligned.glb, scan/alignment.json):
-  uv run ../../tools/map_room.py [--seed X Y] [--cell 0.05] [--out renders/map]
+  uv run ../../tools/map_room.py [--seed X Y] [--cell 0.05] [--out renders/map] [--open | --closed]
 
 Writes:
   renders/map/room_draft.json   draft room.json (outline, wallHeight, ceiling, openings, scan transform)
@@ -116,6 +190,10 @@ Strategy:
     moulding): real walls reach that band; bookcases and cabinets don't.
   * Openings are gaps in the mid-height walls; their head is the lowest surface above 1.5 m inside the wall
     thickness (the header).
+  * Open-air spaces (a patio, a deck, a roof terrace: most of the floor has no ceiling over it, or --open): the outline
+    comes from the floor's edge instead, snapped to the inner faces of what stands along it; each edge is classed by
+    the height of the scan just outside it (wall, a low element, or open: room.json `perimeter`), upward hits become
+    covers and holes in the floor with scan far below become pools. The draft has `"ceiling": {"open": true}`.
 ```
 
 ### room_views.py
@@ -447,6 +525,80 @@ Prints a table and writes the plan image plus <out>.json.
 
 ## Render
 
+### view_check.py
+
+```text
+View check: what does each camera actually show, and does a today/proposal pair show the change?
+
+Casts one ray per pixel of a small frame (default 160x100) through each room.json camera into the model (room.json
+shell + a layout's furniture; no scan, no lighting, a few seconds) and sorts what it hits:
+  * bare: walls, floor and ceiling with nothing in front (each wall plane, the floor and the ceiling counted apart);
+  * items: layout items, each with its share of the frame;
+  * features: doors, casings and fixtures (a fireplace, shelves, art), named after the room.json entry;
+  * open: windows and glazed doors, openings into the next room, open sky.
+It flags views a client can't learn from: one bare surface filling most of the frame (a camera aimed at a blank wall),
+a frame of mostly bare shell, one item filling the frame, and a camera inside an item or right against one.
+
+With --compare <other layout> (run `view-check <proposal> --compare <today>`) it also diffs the two layouts (items
+added, removed, moved more than 10 cm or turned, retyped or restyled; the layouts' own fixtures and paint) and, per
+view, says which changes each side shows and how many unchanged items, doors, windows and fixtures both show
+("anchors", what a viewer orients by). A pair is flagged when the today side is mostly bare and shows none of the
+changes, when neither side shows any change, or when the two share nothing to orient by.
+
+Usage, from inside rooms/<room>/:
+  uv run ../../tools/view_check.py <layout> [--compare <other layout>] [--views a,b] [--res 160x100]
+      [--surface-max 0.6] [--bare-max 0.8] [--item-max 0.5] [--near 0.3] [--near-share 0.1] [--pair-bare 0.75]
+      [--min-share 0.005] [--json out.json]
+
+Prints a table and `CHECK <view>: <reason>` lines; always exits 0 (advice, not a gate). Run it before rendering a
+report set, and move a flagged camera (wider, or aimed at the zone that changes) or show the proposal alone.
+```
+
+### frame_shot.py
+
+```text
+Frame a shot: say what a picture must show, get candidate cameras worked out from the geometry and drafts to pick from.
+
+Instead of typing a camera's numbers blind, name the subjects (and optionally where the viewer is, what to orient by,
+and the layout to compare with). The tool:
+  * samples viewpoints on open floor at eye height: across the room, at a seat (sitting on it, looking the way it
+    faces), just inside a door, or around a point; never inside an item, within 0.25 m of one or under a low ceiling;
+  * aims each at the subjects (pitch kept between 20 deg down and 10 deg up) and picks the longest lens >= --min-lens
+    that fits them with a margin (backed off so they fill at most about 40% of the frame), plus a looser "context"
+    framing that also takes in the anchors (or leaves the subjects about a fifth of the frame); viewpoints that need
+    a wider lens are dropped;
+  * scores the best few with view_check's rays: how much of each subject is in frame and not hidden (other subjects
+    and things standing on them don't count as hiding it), the subjects' share of the frame and how central they
+    are, anchors in view (the ones asked for count most, else any other item, door, window or fixture), bare walls,
+    floor and ceiling, a piece in the foreground blocking the middle of the frame, a camera inside or right against
+    an item, the pitch and lens, and a camera hugging a wall; with --compare, also what the same camera shows on the
+    other layout (view_check's pair report: changes shown, anchors shared);
+  * keeps the top --n only if they differ meaningfully (viewpoints >= 0.6 m apart, or lenses >= 8 mm apart, or aims
+    >= 15 deg apart), always with a "context" framing among them and, for up to three subjects, a "tight" one (a
+    "medium" framing sits between the two); each is labelled tight / medium / context;
+  * prints the top --n as a table with plain-language notes and saves a contact sheet of fast clay drafts (Blender
+    Workbench, a few seconds; not Cycles) with each candidate's number, lens and score and the purpose line, the
+    subjects outlined in orange: renders/frame_shot/<name>.png, plus <name>.json. With --compare each candidate
+    shows both layouts side by side.
+When nothing fits at --min-lens it says so: it suggests splitting the subjects into two shots when each half fits,
+else how wide a lens the best spot would need. --rate scores room.json cameras for the same purpose, next to the
+candidates (on the sheet too), to compare a camera typed by hand.
+
+Subjects and anchors are layout item ids, or door, window and fixture ids from room.json (`door:<id>`, `window:<id>`,
+`fixture:<id>`, or the bare id when it is unambiguous).
+
+Usage, from inside rooms/<room>/:
+  uv run ../../tools/frame_shot.py <layout> --subjects a,b [--from <seat item | door id | x,y>]
+      [--eye standing|seated|child|<metres>] [--anchors c,window:w1] [--compare <other layout>]
+      [--purpose "what this picture shows the client"] [--n 4] [--min-lens 22] [--max-lens 50] [--name <camera>]
+      [--res 1400x875] [--rate cam1,cam2] [--show] [--write [--pick k] [--force]]
+
+--write puts candidate --pick (default: the best) into room.json `cameras[<name>]`, with the purpose as its `purpose`
+key, keeping the file's formatting; an existing camera of that name is kept unless --force. Cameras typed by hand work
+as before: this is an aid, not a gate. Eye heights: standing 1.6 m, seated 1.15 m (a seat's own `seatH` + 0.7 m
+with --from), child 0.9 m.
+```
+
 ### render_photoreal.py
 
 ```text
@@ -658,4 +810,17 @@ Usage, from inside rooms/<room>/:
 The layout can hold things the room's own layouts leave out (a basket, a toy box): the geometry check then lists
 them as scan blobs no item explains, as it would for real clutter. --hole (repeatable) removes the ceiling over a
 rectangle in room coordinates (glossy or dark ceilings scan patchy); default: one 0.6 x 0.5 m patch.
+```
+
+### softgoods.py
+
+```text
+Soft goods worked out from a few numbers, shared by both renderers: the `bedding` part (a made-up mattress: the
+mattress, a duvet or coverlet over the top and down the sides and foot, pillows, an optional turned-down sheet, throw
+and bedskirt), all derived from the mattress size so it always sits on the mattress, whatever frame is under it.
+No Blender import: tools/blender_models.py turns the result into meshes and editor/src/bedding.js is the same maths
+for the editor (keep the two in step; tests/test_bedding.py compares them).
+
+Usage: `uv run tools/softgoods.py '{"size": [1.52, 2.03, 0.28]}'` prints what a bedding part builds (pieces, sizes,
+the duvet's lowest point).
 ```

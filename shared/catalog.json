@@ -1,5 +1,5 @@
 {
-  "note": "Generic entries only: the engine ships no furniture library. A household's own item types go in its catalog.json (next to rooms/) and each room's catalog.json; later entries win. Dimensions in meters. w = width (left-right as you face the item's front), d = depth (front-back), h = height. mount 'wall' items snap to walls; z = bottom height. clearance = free space needed on each side to use the item.",
+  "note": "Generic entries only: the engine ships no furniture library. A household's own item types go in its catalog.json (next to rooms/) and each room's catalog.json; later entries win. Dimensions in meters. w = width (left-right as you face the item's front), d = depth (front-back), h = height. mount 'wall' items snap to walls; z = bottom height. clearance = free space needed on each side to use the item. The stand-in entries (bed … storage_box) are what roomplan_import.py maps scanned objects to: a plain shape at the scanned size, to be replaced by the real piece (docs/MODELING.md).",
   "items": {
     "rug": {
       "name": "Rug",
@@ -19,6 +19,619 @@
       "d": 0.6,
       "h": 0.6,
       "color": "#888888"
+    },
+    "bed": {
+      "name": "Bed (stand-in for a scanned bed)",
+      "category": "Beds",
+      "model": "parts",
+      "w": 1.6,
+      "d": 2.1,
+      "h": 1.0,
+      "color": "#d8d2c6",
+      "materials": {
+        "frame": {
+          "hex": "#9a958c",
+          "kind": "fabric"
+        },
+        "sheet": {
+          "hex": "#efece6",
+          "kind": "fabric"
+        }
+      },
+      "parts": [
+        {
+          "name": "frame",
+          "size": [
+            1.6,
+            2.0,
+            0.3
+          ],
+          "at": [
+            0,
+            -0.05,
+            0.15
+          ],
+          "bevel": 0.02,
+          "material": "frame"
+        },
+        {
+          "name": "mattress",
+          "size": [
+            1.54,
+            1.94,
+            0.24
+          ],
+          "at": [
+            0,
+            -0.06,
+            0.42
+          ],
+          "bevel": 0.03,
+          "material": "sheet"
+        },
+        {
+          "name": "headboard",
+          "size": [
+            1.6,
+            0.1,
+            1.0
+          ],
+          "at": [
+            0,
+            1.0,
+            0.5
+          ],
+          "bevel": 0.02,
+          "material": "frame"
+        }
+      ]
+    },
+    "sofa": {
+      "name": "Sofa (stand-in for a scanned sofa)",
+      "category": "Seating",
+      "model": "parts",
+      "w": 2.1,
+      "d": 0.92,
+      "h": 0.84,
+      "color": "#9a958c",
+      "seatH": 0.45,
+      "materials": {
+        "fabric": {
+          "hex": "#9a958c",
+          "kind": "fabric"
+        }
+      },
+      "parts": [
+        {
+          "name": "base",
+          "size": [
+            1.7000000000000002,
+            0.92,
+            0.45
+          ],
+          "at": [
+            0,
+            0,
+            0.225
+          ],
+          "bevel": 0.02,
+          "material": "fabric"
+        },
+        {
+          "name": "back",
+          "size": [
+            1.7000000000000002,
+            0.2,
+            0.38999999999999996
+          ],
+          "at": [
+            0,
+            0.36,
+            0.644
+          ],
+          "bevel": 0.03,
+          "material": "fabric"
+        },
+        {
+          "name": "arm",
+          "size": [
+            0.2,
+            0.92,
+            0.6552
+          ],
+          "at": [
+            0.9500000000000001,
+            0,
+            0.3276
+          ],
+          "bevel": 0.03,
+          "mirror": "x",
+          "material": "fabric"
+        }
+      ]
+    },
+    "armchair": {
+      "name": "Armchair (stand-in for a scanned chair)",
+      "category": "Seating",
+      "model": "parts",
+      "w": 0.85,
+      "d": 0.85,
+      "h": 0.85,
+      "color": "#9a958c",
+      "seatH": 0.45,
+      "materials": {
+        "fabric": {
+          "hex": "#9a958c",
+          "kind": "fabric"
+        }
+      },
+      "parts": [
+        {
+          "name": "base",
+          "size": [
+            0.53,
+            0.85,
+            0.45
+          ],
+          "at": [
+            0,
+            0,
+            0.225
+          ],
+          "bevel": 0.02,
+          "material": "fabric"
+        },
+        {
+          "name": "back",
+          "size": [
+            0.53,
+            0.2,
+            0.39999999999999997
+          ],
+          "at": [
+            0,
+            0.32499999999999996,
+            0.649
+          ],
+          "bevel": 0.03,
+          "material": "fabric"
+        },
+        {
+          "name": "arm",
+          "size": [
+            0.16,
+            0.85,
+            0.663
+          ],
+          "at": [
+            0.345,
+            0,
+            0.3315
+          ],
+          "bevel": 0.03,
+          "mirror": "x",
+          "material": "fabric"
+        }
+      ]
+    },
+    "dining_chair": {
+      "name": "Dining chair (stand-in)",
+      "category": "Seating",
+      "model": "box",
+      "w": 0.46,
+      "d": 0.52,
+      "h": 0.85,
+      "color": "#8a6a4e",
+      "seatH": 0.46
+    },
+    "desk_chair": {
+      "name": "Desk chair (stand-in)",
+      "category": "Seating",
+      "model": "box",
+      "w": 0.62,
+      "d": 0.62,
+      "h": 1.0,
+      "color": "#1c1c1e",
+      "seatH": 0.48
+    },
+    "coffee_table": {
+      "name": "Coffee table (stand-in)",
+      "category": "Tables",
+      "model": "parts",
+      "w": 1.1,
+      "d": 0.6,
+      "h": 0.42,
+      "color": "#8a6a4e",
+      "materials": {
+        "wood": {
+          "hex": "#8a6a4e",
+          "kind": "wood",
+          "coat": 0.2
+        }
+      },
+      "parts": [
+        {
+          "name": "top",
+          "size": [
+            1.1,
+            0.6,
+            0.03
+          ],
+          "at": [
+            0,
+            0,
+            0.40499999999999997
+          ],
+          "material": "wood"
+        },
+        {
+          "name": "leg",
+          "size": [
+            0.05,
+            0.05,
+            0.39
+          ],
+          "at": [
+            0.5,
+            0.25,
+            0.195
+          ],
+          "mirror": "xy",
+          "material": "wood"
+        }
+      ]
+    },
+    "side_table": {
+      "name": "Side table (stand-in)",
+      "category": "Tables",
+      "model": "parts",
+      "w": 0.5,
+      "d": 0.5,
+      "h": 0.55,
+      "color": "#8a6a4e",
+      "materials": {
+        "wood": {
+          "hex": "#8a6a4e",
+          "kind": "wood",
+          "coat": 0.2
+        }
+      },
+      "parts": [
+        {
+          "name": "top",
+          "size": [
+            0.5,
+            0.5,
+            0.03
+          ],
+          "at": [
+            0,
+            0,
+            0.535
+          ],
+          "material": "wood"
+        },
+        {
+          "name": "leg",
+          "size": [
+            0.05,
+            0.05,
+            0.52
+          ],
+          "at": [
+            0.2,
+            0.2,
+            0.26
+          ],
+          "mirror": "xy",
+          "material": "wood"
+        }
+      ]
+    },
+    "dining_table": {
+      "name": "Dining table (stand-in)",
+      "category": "Tables",
+      "model": "parts",
+      "w": 1.8,
+      "d": 0.9,
+      "h": 0.75,
+      "color": "#8a6a4e",
+      "materials": {
+        "wood": {
+          "hex": "#8a6a4e",
+          "kind": "wood",
+          "coat": 0.2
+        }
+      },
+      "parts": [
+        {
+          "name": "top",
+          "size": [
+            1.8,
+            0.9,
+            0.03
+          ],
+          "at": [
+            0,
+            0,
+            0.735
+          ],
+          "material": "wood"
+        },
+        {
+          "name": "leg",
+          "size": [
+            0.05,
+            0.05,
+            0.72
+          ],
+          "at": [
+            0.85,
+            0.4,
+            0.36
+          ],
+          "mirror": "xy",
+          "material": "wood"
+        }
+      ],
+      "kneeSpace": 0.68
+    },
+    "dining_table_round": {
+      "name": "Round dining table (stand-in)",
+      "category": "Tables",
+      "model": "parts",
+      "w": 1.1,
+      "d": 1.1,
+      "h": 0.75,
+      "color": "#8a6a4e",
+      "materials": {
+        "wood": {
+          "hex": "#8a6a4e",
+          "kind": "wood",
+          "coat": 0.2
+        }
+      },
+      "parts": [
+        {
+          "name": "top",
+          "shape": "cylinder",
+          "r": 0.55,
+          "h": 0.03,
+          "at": [
+            0,
+            0,
+            0.735
+          ],
+          "material": "wood"
+        },
+        {
+          "name": "pedestal",
+          "shape": "cylinder",
+          "r": 0.06,
+          "h": 0.72,
+          "at": [
+            0,
+            0,
+            0.36
+          ],
+          "material": "wood"
+        },
+        {
+          "name": "foot",
+          "shape": "cylinder",
+          "r": 0.22,
+          "h": 0.03,
+          "at": [
+            0,
+            0,
+            0.015
+          ],
+          "material": "wood"
+        }
+      ],
+      "kneeSpace": 0.68
+    },
+    "desk": {
+      "name": "Desk (stand-in)",
+      "category": "Tables",
+      "model": "parts",
+      "w": 1.4,
+      "d": 0.7,
+      "h": 0.75,
+      "color": "#8a6a4e",
+      "materials": {
+        "wood": {
+          "hex": "#8a6a4e",
+          "kind": "wood",
+          "coat": 0.2
+        }
+      },
+      "parts": [
+        {
+          "name": "top",
+          "size": [
+            1.4,
+            0.7,
+            0.03
+          ],
+          "at": [
+            0,
+            0,
+            0.735
+          ],
+          "material": "wood"
+        },
+        {
+          "name": "leg",
+          "size": [
+            0.05,
+            0.05,
+            0.72
+          ],
+          "at": [
+            0.6499999999999999,
+            0.3,
+            0.36
+          ],
+          "mirror": "xy",
+          "material": "wood"
+        }
+      ],
+      "kneeSpace": 0.68
+    },
+    "bookcase": {
+      "name": "Bookcase (stand-in)",
+      "category": "Storage",
+      "model": "box",
+      "w": 0.9,
+      "d": 0.35,
+      "h": 1.9,
+      "color": "#8a6a4e"
+    },
+    "wardrobe": {
+      "name": "Wardrobe (stand-in)",
+      "category": "Storage",
+      "model": "box",
+      "w": 1.2,
+      "d": 0.6,
+      "h": 2.0,
+      "color": "#8a6a4e"
+    },
+    "nightstand": {
+      "name": "Nightstand (stand-in)",
+      "category": "Storage",
+      "model": "box",
+      "w": 0.5,
+      "d": 0.4,
+      "h": 0.6,
+      "color": "#8a6a4e"
+    },
+    "media_console": {
+      "name": "Media console (stand-in)",
+      "category": "Storage",
+      "model": "box",
+      "w": 1.6,
+      "d": 0.45,
+      "h": 0.55,
+      "color": "#8a6a4e"
+    },
+    "dresser": {
+      "name": "Dresser (stand-in)",
+      "category": "Storage",
+      "model": "box",
+      "w": 1.2,
+      "d": 0.5,
+      "h": 0.85,
+      "color": "#8a6a4e"
+    },
+    "wall_cabinet": {
+      "name": "Wall cabinet (stand-in)",
+      "category": "Storage",
+      "model": "box",
+      "w": 0.8,
+      "d": 0.35,
+      "h": 0.75,
+      "color": "#ecebe7",
+      "z": 1.4
+    },
+    "base_cabinet": {
+      "name": "Base cabinet (stand-in)",
+      "category": "Storage",
+      "model": "box",
+      "w": 0.8,
+      "d": 0.6,
+      "h": 0.9,
+      "color": "#ecebe7"
+    },
+    "tv": {
+      "name": "TV (stand-in)",
+      "category": "Media",
+      "model": "box",
+      "w": 1.45,
+      "d": 0.08,
+      "h": 0.84,
+      "color": "#1c1c1e"
+    },
+    "refrigerator": {
+      "name": "Refrigerator (stand-in)",
+      "category": "Appliances",
+      "model": "box",
+      "w": 0.9,
+      "d": 0.75,
+      "h": 1.8,
+      "color": "#c9cbcc"
+    },
+    "stove": {
+      "name": "Range (stand-in)",
+      "category": "Appliances",
+      "model": "box",
+      "w": 0.76,
+      "d": 0.66,
+      "h": 0.92,
+      "color": "#c9cbcc"
+    },
+    "oven": {
+      "name": "Wall oven (stand-in)",
+      "category": "Appliances",
+      "model": "box",
+      "w": 0.76,
+      "d": 0.6,
+      "h": 0.75,
+      "color": "#c9cbcc"
+    },
+    "dishwasher": {
+      "name": "Dishwasher (stand-in)",
+      "category": "Appliances",
+      "model": "box",
+      "w": 0.6,
+      "d": 0.6,
+      "h": 0.86,
+      "color": "#c9cbcc"
+    },
+    "sink_cabinet": {
+      "name": "Sink cabinet (stand-in)",
+      "category": "Storage",
+      "model": "box",
+      "w": 0.8,
+      "d": 0.6,
+      "h": 0.9,
+      "color": "#ecebe7"
+    },
+    "toilet": {
+      "name": "Toilet (stand-in)",
+      "category": "Bathroom",
+      "model": "box",
+      "w": 0.38,
+      "d": 0.7,
+      "h": 0.75,
+      "color": "#ecebe7"
+    },
+    "bathtub": {
+      "name": "Bathtub (stand-in)",
+      "category": "Bathroom",
+      "model": "box",
+      "w": 1.5,
+      "d": 0.76,
+      "h": 0.55,
+      "color": "#ecebe7"
+    },
+    "washer_dryer": {
+      "name": "Washer or dryer (stand-in)",
+      "category": "Appliances",
+      "model": "box",
+      "w": 0.6,
+      "d": 0.65,
+      "h": 0.85,
+      "color": "#ecebe7"
+    },
+    "storage_box": {
+      "name": "Storage (stand-in for an unidentified scanned piece)",
+      "category": "Storage",
+      "model": "box",
+      "w": 0.8,
+      "d": 0.45,
+      "h": 0.9,
+      "color": "#b9ae9c"
     }
   }
 }

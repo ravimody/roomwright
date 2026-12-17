@@ -8,7 +8,8 @@ the renderer, a layout item whose type no catalog defines renders as a grey box,
 
 Usage:
   uv run ../../tools/validate_room.py            (from inside rooms/<room>/)
-  uv run tools/validate_room.py --all            (from the repo root: every room, plus the shared and household catalogs)
+  uv run tools/validate_room.py --all            (from the repo root: every room, plus the eval rooms in evals/rooms/ and the
+                                                 shared and household catalogs)
 
 Prints ERROR and WARN lines; exits 1 if there is any error.
 """
@@ -99,7 +100,20 @@ def schema_check(data, name, where, rep):
 
 def on_edge(p, outline):
     """Index of the outline edge point p lies on (within EDGE_TOL), else None."""
+    e = edges_at(p, outline)
+    return e[0] if e else None
+
+
+def common_edge(a, b, outline):
+    """The outline edge both a and b lie on (a corner lies on two), else None."""
+    e = [i for i in edges_at(a, outline) if i in edges_at(b, outline)]
+    return e[0] if e else None
+
+
+def edges_at(p, outline):
+    """Indices of the outline edges point p lies on (within EDGE_TOL)."""
     n = len(outline)
+    out = []
     for i in range(n):
         (ax, ay), (bx, by) = outline[i], outline[(i + 1) % n]
         dx, dy = bx - ax, by - ay
@@ -109,8 +123,8 @@ def on_edge(p, outline):
         t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / L
         d = abs((p[0] - ax) * dy - (p[1] - ay) * dx) / L
         if d < EDGE_TOL and -EDGE_TOL < t < L + EDGE_TOL:
-            return i
-    return None
+            out.append(i)
+    return out
 
 
 def check_room(room_dir, rep):
@@ -133,8 +147,7 @@ def check_room(room_dir, rep):
                 rep.error(where, f"outline has a repeated vertex at index {i}")
         for kind in ("doors", "windows"):
             for o in room.get(kind, []):
-                ea, eb = on_edge(o.get("a", (1e9, 1e9)), out), on_edge(o.get("b", (1e9, 1e9)), out)
-                if ea is None or eb is None or ea != eb:
+                if common_edge(o.get("a", (1e9, 1e9)), o.get("b", (1e9, 1e9)), out) is None:
                     rep.error(where, f"{kind[:-1]} {o.get('id')}: a and b must lie on the same outline edge (within {EDGE_TOL * 100:.0f} cm), or it isn't built")
     top = room.get("ceiling", {}).get("top", 99)
     for w in room.get("windows", []):
@@ -148,6 +161,7 @@ def check_room(room_dir, rep):
         need = {"north": ("x0", "x1", "y"), "south": ("x0", "x1", "y"), "east": ("y0", "y1", "x"), "west": ("y0", "y1", "x")}.get(wall)
         if need and not all(k in f for k in need):
             rep.error(where, f"fixture {f.get('id')}: a {wall}-wall fixture needs {', '.join(need)}")
+    check_open_air(room, where, rep)
     fixture_ids = {f.get("id") for f in room.get("fixtures", [])}
     for r in room.get("rules", []):
         if r.get("fixture") and r["fixture"] not in fixture_ids:
@@ -205,6 +219,73 @@ def check_room(room_dir, rep):
         b = load(bp, rep)
         if b is not None:
             schema_check(b, "build", bp, rep)
+
+
+def _inside(p, poly, tol=0.0):
+    """Point in polygon (even-odd), or within tol of its boundary."""
+    x, y, inside = p[0], p[1], False
+    for (x0, y0), (x1, y1) in zip(poly, list(poly[1:]) + list(poly[:1])):
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside or (tol > 0 and on_edge(p, poly) is not None)
+
+
+def check_open_air(room, where, rep):
+    """Perimeter elements, covers and pools: what the renderer and checker silently drop or get wrong."""
+    out = room.get("outline", [])
+    if len(out) < 3:
+        return
+    spans = {}
+    for p in room.get("perimeter", []):
+        ea = common_edge(p.get("a", (1e9, 1e9)), p.get("b", (1e9, 1e9)), out)
+        name = p.get("id") or p.get("name") or p.get("kind")
+        if ea is None:
+            rep.error(where, f"perimeter {name}: a and b must lie on the same outline edge (within {EDGE_TOL * 100:.0f} cm), or it isn't built")
+            continue
+        (ax, ay) = out[ea]
+        t = sorted(math.hypot(q[0] - ax, q[1] - ay) for q in (p["a"], p["b"]))
+        spans.setdefault(ea, []).append((t[0], t[1], name))
+    for kind in ("doors", "windows"):
+        for o in room.get(kind, []):
+            e = common_edge(o.get("a", (1e9, 1e9)), o.get("b", (1e9, 1e9)), out)
+            if e is None or e not in spans:
+                continue
+            ax, ay = out[e]
+            t0, t1 = sorted(math.hypot(q[0] - ax, q[1] - ay) for q in (o["a"], o["b"]))
+            for s0, s1, name in spans[e]:
+                if t0 < s1 - EDGE_TOL and s0 < t1 - EDGE_TOL:
+                    rep.error(where, f"{kind[:-1]} {o.get('id')} overlaps perimeter {name}: doors and windows go in walls")
+    c = room.get("ceiling", {})
+    if c.get("open"):
+        wh = room.get("wallHeight")
+        for w in room.get("windows", []):
+            if wh and w.get("z1", 0) > wh + 0.01:
+                rep.error(where, f"window {w.get('id')}: its head ({w['z1']}) is above the walls (wallHeight {wh}) of this open-air space")
+        for d in room.get("doors", []):
+            if wh and d.get("height", 0) > wh + 0.01:
+                rep.warn(where, f"door {d.get('id')}: taller than the walls (wallHeight {wh})")
+        covers = c.get("downstands", [])
+        for ds in covers:
+            for q in ds.get("posts", []):
+                if not _inside(q, out, tol=0.2):
+                    rep.warn(where, f"cover {ds.get('name')}: post {q} is outside the outline")
+        for pt in (room.get("lights") or {}).get("recessed", []):
+            x, y = (pt["x"], pt["y"]) if isinstance(pt, dict) else pt
+            if not any(_inside((x, y), ds.get("poly") or [(ds["rect"][0], ds["rect"][1]), (ds["rect"][2], ds["rect"][1]), (ds["rect"][2], ds["rect"][3]), (ds["rect"][0], ds["rect"][3])])
+                       for ds in covers if ds.get("poly") or ds.get("rect")):
+                rep.warn(where, f"downlight at {[x, y]} is under open sky (no cover over it): it isn't drawn")
+    elif any(ds.get(k) is not None for ds in c.get("downstands", []) for k in ("cover", "posts")):
+        rep.warn(where, "a downstand has `cover` or `posts`, which only open-air spaces (`ceiling.open`) use")
+    for f in room.get("fixtures", []):
+        if f.get("kind") != "pool":
+            continue
+        if not (f.get("rect") or f.get("poly")):
+            rep.error(where, f"pool {f.get('id')}: needs `rect` or `poly`")
+            continue
+        x0, y0, x1, y1 = f.get("rect") or (0, 0, 0, 0)
+        pts = f.get("poly") or [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        if not all(_inside(q, out, tol=0.01) for q in pts):
+            rep.error(where, f"pool {f.get('id')}: must lie inside the outline")
 
 
 LEGACY_LIGHTING = {  # keys from before photometric lights (2026-10) -> what replaces them
@@ -296,13 +377,17 @@ def check_shared_catalogs(households, rep):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--all", action="store_true", help="every room under rooms/ plus the shared and household catalogs")
+    ap.add_argument("--all", action="store_true", help="every room under rooms/ (and evals/rooms/ when present) plus the shared and household catalogs")
     ap.add_argument("rooms", nargs="*", help="room folders (default: the current folder)")
-    ap.add_argument("--rooms-dir", help="with --all: the folder holding the rooms (default: ./rooms, else the engine's rooms/)")
+    ap.add_argument("--rooms-dir", action="append", help="with --all: a folder holding rooms, repeatable (default: ./rooms, else the engine's rooms/, plus evals/rooms/ next to it)")
     a = ap.parse_args()
     rep = Report()
-    rooms_dir = Path(a.rooms_dir) if a.rooms_dir else Path("rooms") if Path("rooms").is_dir() else REPO / "rooms"
-    rooms = sorted(p for p in rooms_dir.iterdir() if (p / "room.json").exists()) if a.all else [Path(r) for r in a.rooms or ["."]]
+    if a.rooms_dir:
+        dirs = [Path(d) for d in a.rooms_dir]
+    else:
+        base = Path(".") if Path("rooms").is_dir() else REPO
+        dirs = [d for d in (base / "rooms", base / "evals/rooms") if d.is_dir()]
+    rooms = sorted(p for d in dirs for p in d.iterdir() if (p / "room.json").exists()) if a.all else [Path(r) for r in a.rooms or ["."]]
     if a.all:  # the shared and household catalogs are checked once, not per room
         check_shared_catalogs(sorted({h for h in (household_root(r) for r in rooms) if h}), rep)
     for r in rooms:

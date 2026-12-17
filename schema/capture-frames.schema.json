@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "capture-frames.schema.json",
+  "title": "photos/frames.json (room capture package)",
+  "description": "Each photo's camera pose and lens, in the ARKit world space of roomplan.json (docs/PACKAGE.md). The photos sit next to this file.",
+  "type": "object",
+  "required": ["frames"],
+  "properties": {
+    "frames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file"],
+        "properties": {
+          "file": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+\\.(jpg|jpeg|JPG|JPEG)$", "description": "The photo's file name in photos/ (no folders)."},
+          "kind": {"enum": ["keyframe", "added"], "description": "keyframe: taken during the scan; added: a photo the person added afterwards (pose optional)."},
+          "timestamp": {"type": "number", "description": "Seconds since the capture session started."},
+          "width": {"type": "integer", "minimum": 1, "description": "The saved image's width in pixels."},
+          "height": {"type": "integer", "minimum": 1, "description": "The saved image's height in pixels."},
+          "transform": {"type": "array", "items": {"type": "number"}, "minItems": 16, "maxItems": 16, "description": "Camera-to-world 4x4, column-major (simd_float4x4 columns), for the saved upright image: +x to the image's right, +y up, looking down -z."},
+          "intrinsics": {"type": "array", "items": {"type": "number"}, "minItems": 9, "maxItems": 9, "description": "Column-major 3x3 in pixels for the saved image size: fx, 0, 0, 0, fy, 0, cx, cy, 1."},
+          "lightKelvin": {"type": "number", "description": "ARKit's estimate of the light's colour temperature (K)."},
+          "lightIntensity": {"type": "number", "description": "ARKit's ambient intensity estimate (about 1000 for a well-lit scene)."},
+          "exposureDuration": {"type": "number", "exclusiveMinimum": 0, "description": "Optional: shutter time (s), written into the imported photo's EXIF for light fitting."},
+          "iso": {"type": "number", "exclusiveMinimum": 0, "description": "Optional: ISO."},
+          "fNumber": {"type": "number", "exclusiveMinimum": 0, "description": "Optional: aperture f-number."}
+        }
+      }
+    }
+  }
+}

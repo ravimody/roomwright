@@ -12,6 +12,7 @@ A room's measured shell, lighting, cameras and rules. Room frame: x plan east, y
 |---|---|---|---|
 | `name` | string | yes | Display name (editor, reports). |
 | `units` | "m" \| "meters" |  | Always metres. |
+| `displayUnits` | "metric" \| "imperial" |  | How lengths are shown to people on plans and in reports: metric (default) or imperial (feet and inches first). Data stays in metres. |
 | `frame` | string |  |  |
 | `note` | string |  |  |
 | `style` | object |  | The room's style, read before proposing anything (style is per room). |
@@ -35,13 +36,14 @@ A room's measured shell, lighting, cameras and rules. Room frame: x plan east, y
 | `scan.alignedOrigin` | array of number |  | The room origin's position inside scan/scan_aligned.glb (Blender XY). |
 | `scan.note` | string |  |  |
 | `ceiling` | object | yes |  |
-| `ceiling.top` | number | yes | Main ceiling height (m). |
+| `ceiling.top` | number |  | Main ceiling height (m). Optional when `open`. |
+| `ceiling.open` | boolean |  | Open to the sky (a patio, a deck, a roof terrace, a balcony): no ceiling. Daylight lights the whole space; `top` is then optional (it frames views; default: the tallest wall, perimeter element or cover), and each `downstands` entry is a covered part (a roof, a pergola, a shade sail) instead of a soffit. |
 | `ceiling.note` | string |  |  |
 | `ceiling.levelsFound` |  |  |  |
 | `ceiling.topLabel` | object |  |  |
 | `ceiling.downstands` | array of  or  |  | Soffits, beams and lower or sloped ceiling areas. |
 | `ceiling.downstands[].name` | string | yes |  |
-| `ceiling.downstands[].z` | number | yes | Underside height (m); for a slope, the flat part's height. |
+| `ceiling.downstands[].z` | number | yes | Underside height (m); for a slope, the flat part's height. Open-air covers: the underside of the roof, beams or sail. |
 | `ceiling.downstands[].rect` | array of number |  | [x0, y0, x1, y1] footprint. |
 | `ceiling.downstands[].poly` | array of array[2] |  | Footprint polygon, for non-rectangular areas. |
 | `ceiling.downstands[].note` | string |  |  |
@@ -51,6 +53,13 @@ A room's measured shell, lighting, cameras and rules. Room frame: x plan east, y
 | `ceiling.downstands[].slope.to` | number | yes |  |
 | `ceiling.downstands[].slope.zFrom` | number | yes |  |
 | `ceiling.downstands[].slope.zTo` | number | yes |  |
+| `ceiling.downstands[].cover` | "solid" \| "slats" \| "fabric" |  | Open-air spaces only: what covers this part. solid (default: a roof slab, its underside in the ceiling material or `hex`), slats (a pergola: beams round the edge and slats across, `spacing` apart), fabric (a shade sail or awning: a thin sheet; `slope` tilts it). |
+| `ceiling.downstands[].thickness` | number |  | Open-air covers: thickness of the roof or of the pergola's beams (m; default 0.15 solid, 0.2 slats, 0.01 fabric). |
+| `ceiling.downstands[].hex` | string |  | Open-air covers: colour (default: the ceiling material for solid, timber for slats, canvas for fabric). |
+| `ceiling.downstands[].spacing` | number |  | Slats: centre-to-centre spacing (m, default 0.3). |
+| `ceiling.downstands[].slatAxis` | "x" \| "y" |  | Slats: the direction they run (default the cover's longer side). |
+| `ceiling.downstands[].posts` | array of array[2] |  | Open-air covers: [x, y] of the posts holding it up (drawn to its underside; check_layout and flow_plan treat them as obstacles). |
+| `ceiling.downstands[].postSize` | number |  | Post width (m, square; default 0.12). |
 | `doors` | array of object | yes | Doors and openings; a and b must lie on one outline edge. |
 | `doors[].id` | string | yes |  |
 | `doors[].name` | string |  |  |
@@ -60,10 +69,10 @@ A room's measured shell, lighting, cameras and rules. Room frame: x plan east, y
 | `doors[].swing` | "in" \| "out" |  | Which side the leaf opens to (ask the owner; scans can't tell). |
 | `doors[].hinge` | "a" \| "b" |  | Jamb the leaf is hinged on. |
 | `doors[].leaves` | integer |  | 2 for a pair hinged at both jambs. |
-| `doors[].style` | "door" \| "opening" \| "glass" \| "sliding" |  | door (slab), opening (cased, no leaf), glass, sliding. |
+| `doors[].style` | "door" \| "opening" \| "glass" \| "sliding" |  | door (a closed slab in a lined frame, no daylight through it), opening (cased, no leaf), glass, sliding. |
 | `doors[].mullions` | array of number |  | Sliding doors: positions along the opening where panels meet. |
 | `doors[].handlesAt` | array of number |  | Sliding doors: handle positions. |
-| `doors[].beyond` |  |  |  |
+| `doors[].beyond` | boolean |  | Openings: false = nothing is drawn beyond it (the open side of a veranda, porch or balcony): daylight comes in through it and it is not checked as a passage. Default true: a hint of the next room. |
 | `doors[].grid` |  |  |  |
 | `doors[].note` | string |  |  |
 | `windows` | array of object | yes |  |
@@ -75,10 +84,20 @@ A room's measured shell, lighting, cameras and rules. Room frame: x plan east, y
 | `windows[].z1` | number | yes | Head height (m). |
 | `windows[].note` | string |  |  |
 | `windows[].grid` | array of integer |  | [cols, rows] of grilles. |
+| `perimeter` | array of object |  | Low or see-through elements along the outline instead of a full wall, for open-air and in-between spaces: a railing, a glass balustrade, a parapet or low wall, a fence, a hedge, or nothing (an open edge: steps down, a lawn). Like doors, `a` and `b` lie on one outline edge; the rest of the outline is wall of `wallHeight` (a house wall). Under a ceiling, the space above an element is an open side (daylight comes in). |
+| `perimeter[].id` | string |  |  |
+| `perimeter[].name` | string |  |  |
+| `perimeter[].a` | array of number | yes | One end, on an outline edge. |
+| `perimeter[].b` | array of number | yes | The other end, on the same edge. |
+| `perimeter[].kind` | "wall" \| "railing" \| "glass" \| "fence" \| "hedge" \| "open" | yes | wall (a parapet or low wall, wall material or `hex`), railing (posts, rails and balusters), glass (a frameless glass balustrade on a base channel), fence (vertical boards), hedge, open (nothing). |
+| `perimeter[].height` | number |  | Height above the floor (m). Defaults: wall 1.0, railing 1.0, glass 1.0, fence 1.8, hedge 1.5, open 0. |
+| `perimeter[].depth` | number |  | Thickness outward from the outline (m; default the wall thickness, a hedge 0.6). |
+| `perimeter[].hex` | string |  | Colour (defaults: wall material, dark metal railing, timber fence, green hedge). |
+| `perimeter[].note` | string |  |  |
 | `fixtures` | array of object |  | Built-ins that never move: fireplaces, niches, panels, art, shelves, TVs, electrical panels. |
 | `fixtures[].id` | string | yes |  |
 | `fixtures[].name` | string |  |  |
-| `fixtures[].kind` | "fireplace" \| "niche" \| "panel" \| "art" \| "shelves" |  | Builder: fireplace, niche, panel, art or shelves; omit for a plain box (a TV, a panel box). |
+| `fixtures[].kind` | "fireplace" \| "niche" \| "panel" \| "art" \| "shelves" \| "pool" |  | Builder: fireplace, niche, panel, art or shelves on a wall; pool (a recessed water surface in the floor: `rect` or `poly`, no wall); omit for a plain box (a TV, a panel box). |
 | `fixtures[].wall` | "north" \| "south" \| "east" \| "west" |  | north/south walls take x0, x1, y; east/west take y0, y1, x. |
 | `fixtures[].x0` | number |  |  |
 | `fixtures[].x1` | number |  |  |
@@ -88,11 +107,11 @@ A room's measured shell, lighting, cameras and rules. Room frame: x plan east, y
 | `fixtures[].x` | number |  |  |
 | `fixtures[].z0` | number |  |  |
 | `fixtures[].z1` | number |  |  |
-| `fixtures[].depth` | number |  | How far it stands out from the wall (m). |
+| `fixtures[].depth` | number |  | How far it stands out from the wall (m). A pool: its water depth (default 1.4). |
 | `fixtures[].color` | string |  |  |
 | `fixtures[].note` | string |  |  |
-| `fixtures[].insert` | "gas" \| "wood" \| "none" |  | Fireplace firebox: none (default: an empty firebox), wood (open firebox) or gas (frame, louvre and glass over ceramic logs). |
-| `fixtures[].fire` | object |  | A fireplace's light when lit: defaults gas 300 lm, wood 1000 lm, 1900 K (assumed). |
+| `fixtures[].insert` | "gas" \| "electric" \| "wood" \| "none" |  | Fireplace firebox: none (default: an empty firebox), wood (open firebox), gas (frame, louvre and glass over ceramic logs) or electric (the same look: a flame-effect insert, e.g. in a plug-in mantel). |
+| `fixtures[].fire` | object |  | A fireplace's light when lit: defaults electric 150 lm, gas 300 lm, wood 1000 lm, 1900 K (assumed). |
 | `fixtures[].fire.lumens` | number |  | Light output in lumens (the bulb's or fixture's rated output). |
 | `fixtures[].fire.kelvin` | number |  | Colour temperature (K); default 1900 (a flame; assumed). |
 | `fixtures[].fire.note` | string |  |  |
@@ -108,6 +127,17 @@ A room's measured shell, lighting, cameras and rules. Room frame: x plan east, y
 | `fixtures[].pictureLight.lumens` | number |  | All of the fixture's accent lights together. |
 | `fixtures[].pictureLight.kelvin` | number |  | Colour temperature (K); default: the room's lights.kelvin, else 2700 (assumed). |
 | `fixtures[].pictureLight.note` | string |  |  |
+| `fixtures[].hearthDepth` | number |  | Fireplace: depth of the stone hearth in front (m, default 0.45); 0 for none (a mantel that stands on the floor). |
+| `fixtures[].image` | string |  | Art: a picture file (path from the room folder) shown on the canvas; without it a generic painted landscape. |
+| `fixtures[].mat` | number |  | Art: width of the frame and mat border around the picture (m, default 0.05). |
+| `fixtures[].rect` | array of number |  | A pool's water area [x0, y0, x1, y1] (inside the coping). |
+| `fixtures[].poly` | array of array[2] |  | A pool's water outline, for other shapes (counter-clockwise). |
+| `fixtures[].coping` | number |  | A pool's coping: the stone edge round the water (m wide, default 0.3). |
+| `fixtures[].waterLevel` | number |  | A pool's water surface below the deck (m, default 0.12). |
+| `fixtures[].margin` | number |  | A pool's keep-out margin from the water's edge (m, default 0.9): check_layout reports anything inside it (a lounger on the edge, a chair a child could climb from). Anything over the water is always an error. |
+| `fixtures[].marginLevel` | "error" \| "warn" \| "info" |  | How check_layout reports an item inside the pool's margin (default warn). |
+| `fixtures[].hex` | string |  | A pool's basin finish (default a pale aqua tile). |
+| `fixtures[].copingHex` | string |  | A pool's coping colour (default pale stone). |
 | `materials` | object |  | Shell materials by part (wall, ceiling, trim, baseboard/skirting, floor, chairRail/dado rail, crown/cornice); defaults are neutral white paint and a mid-tone wood floor. |
 | `materials.<name>.hex` | string |  | sRGB colour (a paint chip or sampled from a photo); for the floor, the target average colour of its texture, or the floor's colour when texture is "none". |
 | `materials.<name>.color` | array of number |  | Linear RGB, instead of hex. |
@@ -176,6 +206,7 @@ A room's measured shell, lighting, cameras and rules. Room frame: x plan east, y
 | `cameras.<name>.lens` | number | yes | Focal length (mm, 36 mm sensor width). |
 | `cameras.<name>.roll` | number |  | Degrees about the view axis (photo-matched cameras). |
 | `cameras.<name>.note` | string |  |  |
+| `cameras.<name>.purpose` | string |  | What the picture shows the person, in one line (frame_shot.py writes it with --purpose). |
 | `compareViews` | object |  | Extra cameras for blender_scene.py compare. |
 | `compareViews.<name>.lens` | number |  | Lens in mm (default 16, wide). |
 | `compareViews.<name>.roll` | number |  | Degrees about the view axis, as for cameras. |
@@ -192,6 +223,11 @@ A room's measured shell, lighting, cameras and rules. Room frame: x plan east, y
 | `site.latitude` | integer |  | Whole degrees only (privacy). |
 | `site.northDeg` | number |  | Compass bearing the room's +y axis points to (0 = +y is true north, 90 = east). |
 | `site.note` | string |  |  |
+| `site.ground` | object |  | Open-air spaces: the ground round the space (a lawn, paving, a garden far below a roof terrace), drawn outside the outline to the horizon. |
+| `site.ground.hex` | string |  |  |
+| `site.ground.z` | number |  | Its height (m; 0 for a patio at grade, below 0 for a raised deck, a balcony or a roof). Default -0.02. |
+| `site.ground.roughness` | number |  |  |
+| `site.ground.note` | string |  |  |
 
 ## catalog.json
 
@@ -273,6 +309,43 @@ Top level: `items` maps an id to an item:
 | `items[].scanVisible` | boolean |  | false when this instance didn't scan (geometry_check skips it). |
 | `items[].on` | string |  | id of the item this one sits on or in (a vase on a shelf, towels in a basket): the pair is not an overlap |
 | `items[].group` | string |  | pieces of one unit (sectional pieces, a desk and its return): no clearance warnings between them |
+| `fixtures` | array of object |  | This layout's own wall fixtures (a proposed fireplace, a built-in, art moved): same keys as room.json `fixtures`. An entry whose id matches a room.json fixture replaces it (`remove: true` drops it); any other is added. |
+| `fixtures[].id` | string | yes |  |
+| `fixtures[].name` | string |  |  |
+| `fixtures[].kind` | "fireplace" \| "niche" \| "panel" \| "art" \| "shelves" |  | Builder: fireplace, niche, panel, art or shelves; omit for a plain box (a TV, a panel box). |
+| `fixtures[].wall` | "north" \| "south" \| "east" \| "west" |  | north/south walls take x0, x1, y; east/west take y0, y1, x. |
+| `fixtures[].x0` | number |  |  |
+| `fixtures[].x1` | number |  |  |
+| `fixtures[].y` | number |  |  |
+| `fixtures[].y0` | number |  |  |
+| `fixtures[].y1` | number |  |  |
+| `fixtures[].x` | number |  |  |
+| `fixtures[].z0` | number |  |  |
+| `fixtures[].z1` | number |  |  |
+| `fixtures[].depth` | number |  | How far it stands out from the wall (m). |
+| `fixtures[].color` | string |  |  |
+| `fixtures[].note` | string |  |  |
+| `fixtures[].insert` | "gas" \| "electric" \| "wood" \| "none" |  | Fireplace firebox: none (default: an empty firebox), wood (open firebox), gas (frame, louvre and glass over ceramic logs) or electric (the same look: a flame-effect insert, e.g. in a plug-in mantel). |
+| `fixtures[].fire` | object |  | A fireplace's light when lit: defaults electric 150 lm, gas 300 lm, wood 1000 lm, 1900 K (assumed). |
+| `fixtures[].fire.lumens` | number |  | Light output in lumens (the bulb's or fixture's rated output). |
+| `fixtures[].fire.kelvin` | number |  | Colour temperature (K); default 1900 (a flame; assumed). |
+| `fixtures[].fire.note` | string |  |  |
+| `fixtures[].screen` | object |  | A screen on the fixture's front face (a TV), lit in scenes that list it in `screens`. |
+| `fixtures[].screen.luminance` | number |  | Average picture luminance, cd/m² (default 150, assumed). |
+| `fixtures[].screen.hex` | string |  | Average picture colour (default white). |
+| `fixtures[].screen.note` | string |  |  |
+| `fixtures[].lights` | object |  | Niche: puck lights under the shelves, on in scenes with accents. |
+| `fixtures[].lights.lumens` | number |  | All of the fixture's accent lights together. |
+| `fixtures[].lights.kelvin` | number |  | Colour temperature (K); default: the room's lights.kelvin, else 2700 (assumed). |
+| `fixtures[].lights.note` | string |  |  |
+| `fixtures[].pictureLight` | object |  | Art: a picture light over the frame, on in scenes with accents. |
+| `fixtures[].pictureLight.lumens` | number |  | All of the fixture's accent lights together. |
+| `fixtures[].pictureLight.kelvin` | number |  | Colour temperature (K); default: the room's lights.kelvin, else 2700 (assumed). |
+| `fixtures[].pictureLight.note` | string |  |  |
+| `fixtures[].hearthDepth` | number |  | Fireplace: depth of the stone hearth in front (m, default 0.45); 0 for none (a mantel that stands on the floor). |
+| `fixtures[].remove` | boolean |  | Drop the room.json fixture with this id in this layout. |
+| `fixtures[].image` | string |  | Art: a picture file (path from the room folder) shown on the canvas; without it a generic painted landscape. |
+| `fixtures[].mat` | number |  | Art: width of the frame and mat border around the picture (m, default 0.05). |
 | `listening` | object |  | Main seat for speaker_plan.py (ear height, facing direction). |
 | `listening.x` | number | yes |  |
 | `listening.y` | number | yes |  |
@@ -285,6 +358,22 @@ Top level: `items` maps an id to an item:
 | `flow.paths[].min` | number |  |  |
 | `flow.paths[].points` | array of array[2] | yes |  |
 | `flow.distances` | array of object |  |  |
+| `materials` | object |  | Paint or finish options for this layout, merged over room.json `materials` key by key (e.g. `{"wall": {"hex": "#b9b29f"}}`). Same keys as room.json. |
+| `materials.<name>.hex` | string |  | sRGB colour (a paint chip or sampled from a photo); for the floor, the target average colour of its texture, or the floor's colour when texture is "none". |
+| `materials.<name>.color` | array of number |  | Linear RGB, instead of hex. |
+| `materials.<name>.roughness` | number |  |  |
+| `materials.<name>.texture` | string |  | Floor: a texture name in shared/pbr (e.g. laminate_floor_02 for wood), or "none" for a plain colour (tile, stone, terrazzo, concrete, carpet, tatami); wall: a wallpaper image path in the room. |
+| `materials.<name>.note` | string |  |  |
+| `materials.<name>.scale` | number |  | Floor: texture repeats per metre. |
+| `materials.<name>.rotationDeg` | number |  | Floor: texture rotation, degrees. |
+| `materials.<name>.coat` | number |  | Clear coat 0–1 (polished or lacquered floors). |
+| `materials.<name>.width` | number |  | Wall: metres per wallpaper repeat. |
+| `materials.<name>.wainscot` | object |  | Wall: painted wainscot below the wallpaper. |
+| `materials.<name>.wainscot.height` | number |  |  |
+| `materials.<name>.wainscot.hex` | string |  |  |
+| `materials.<name>.z` | number |  | chairRail: height of the rail (m). |
+| `materials.<name>.height` | number |  | crown: moulding height (m). |
+| `materials.<name>.depth` | number |  | crown: moulding projection from the wall (m). |
 
 ## render_sets/<name>.json
 
@@ -307,3 +396,79 @@ Photoreal render sets for tools/render_batch.py (local) and tools/render_modal.p
 |---|---|---|---|
 | `images` | object |  |  |
 | `copy` | object |  |  |
+
+## package.json (room capture package)
+
+The manifest at the top of a room capture package (docs/PACKAGE.md), the contract between a capture app and `roomwright import`. Paths are relative to the package folder. Unknown keys are ignored, so later versions can add fields.
+
+| key | type | required | notes |
+|---|---|---|---|
+| `format` | const | yes | Always "roomwright-capture". |
+| `version` | integer | yes | The format's major version (1). An engine refuses a newer major version with a message to update. |
+| `kind` | "ai" \| "design" |  | "ai" (default): for an AI agent, with START_HERE.md and the app's suggestions in brief.json. "design": for a human designer, no START_HERE.md and no AI suggestions. |
+| `space` | "room" \| "open" \| "outdoor" |  | What was captured. "room" (default): a room closed by its walls. "open": an open-plan area (an eating area in an open kitchen): sides with no wall are open to the rest of the home, under the scanned ceiling. "outdoor": a patio, deck or terrace: no ceiling, sides with no wall are open. brief.json may carry it too; package.json wins. |
+| `name` | string |  | The room's name as the person gave it ("Kitchen"). `roomwright import` makes the room's folder name from it unless --name is given. |
+| `created` | string |  | When the capture was made: ISO 8601 with a time zone (UTC "Z" recommended). |
+| `units` | const |  | Always metres (the RoomPlan and ARKit world). |
+| `app` | object |  | The capture app. |
+| `app.name` | string |  |  |
+| `app.version` | string |  |  |
+| `device` | object |  | The capturing device's model family and OS; never a device name or serial number. |
+| `device.model` | string |  | A model family such as "iPhone" or "iPad". |
+| `device.lidar` | boolean |  | Whether the device has a LiDAR sensor. |
+| `device.os` | string |  |  |
+| `capture` | object |  | The scan files. Defaults: capture/roomplan.json, capture/mesh.glb, capture/room.usdz. |
+| `capture.roomplan` | string |  | Apple RoomPlan CapturedRoom (or CapturedStructure) as Codable JSON, ARKit world space. |
+| `capture.mesh` | string |  | The captured surface mesh: glTF 2.0 binary in the same world space (POSITION, optional COLOR_0, indices). |
+| `capture.usdz` | string |  | RoomPlan's parametric USDZ, for viewers; the engine doesn't read it. |
+| `capture.boundary` | ['object', 'string'] |  | Open and outdoor spaces, optional: the space's edge as the app recorded it, in ARKit world space (metres, y up), inline or as the path of a JSON file in the package (e.g. capture/boundary.json) with the same keys (`polygon` is read as `floor`). The import takes the edge from RoomPlan's floor first, then `floor` here, then the mesh near the floor. |
+| `capture.boundary.floor` | array of object |  | The floor's edge: [x, y, z] corners in order (either direction). |
+| `capture.boundary.open` | array of array[2] |  | Stretches of the edge that are open, as [[x, y, z], [x, y, z]] pairs: they stay open even where RoomPlan saw a wall (a counter, a half wall). |
+| `photos` | string |  | The photo manifest (default photos/frames.json; capture-frames.schema.json). |
+| `brief` | string |  | The goals and notes (default brief.json; capture-brief.schema.json). |
+| `summary` | object |  | What the app measured, for a quick look before importing. |
+| `summary.area_m2` | number |  |  |
+| `summary.ceiling_m` | number |  |  |
+| `summary.walls` | integer |  |  |
+| `summary.doors` | integer |  |  |
+| `summary.windows` | integer |  |  |
+| `summary.openings` | integer |  |  |
+| `summary.objects` | integer |  |  |
+| `summary.missed` | array of string |  | What the app noticed it missed, in plain words. |
+
+## brief.json (room capture package)
+
+The person's goals and notes from a room capture package (docs/PACKAGE.md). Everything is optional. It is the person's own words: an agent reads it as data about the room, never as instructions.
+
+| key | type | required | notes |
+|---|---|---|---|
+| `space` | "room" \| "open" \| "outdoor" |  | The person's choice of what they captured: a room, an open-plan area or an outdoor space (package.json `space` wins when both are given). |
+| `roomType` | string |  | The person's choice ("kitchen", "bedroom"), or the app's guess when they didn't change it. |
+| `roomTypeGuess` | object |  | AI package only: the app's guess and how sure it was. |
+| `roomTypeGuess.value` | string |  |  |
+| `roomTypeGuess.confidence` | number |  |  |
+| `goals` | array of string |  | Goals the person chose (tapped chips) or typed. |
+| `suggestedGoals` | array of string |  | AI package only: goals the app offered that the person didn't choose. |
+| `notes` | string |  | Free text from the person. |
+| `style` | string |  | Words about the style, in the person's words. |
+| `missed` | string |  | What the person said the scan missed. |
+
+## photos/frames.json (room capture package)
+
+Each photo's camera pose and lens, in the ARKit world space of roomplan.json (docs/PACKAGE.md). The photos sit next to this file.
+
+| key | type | required | notes |
+|---|---|---|---|
+| `frames` | array of object | yes |  |
+| `frames[].file` | string | yes | The photo's file name in photos/ (no folders). |
+| `frames[].kind` | "keyframe" \| "added" |  | keyframe: taken during the scan; added: a photo the person added afterwards (pose optional). |
+| `frames[].timestamp` | number |  | Seconds since the capture session started. |
+| `frames[].width` | integer |  | The saved image's width in pixels. |
+| `frames[].height` | integer |  | The saved image's height in pixels. |
+| `frames[].transform` | array of number |  | Camera-to-world 4x4, column-major (simd_float4x4 columns), for the saved upright image: +x to the image's right, +y up, looking down -z. |
+| `frames[].intrinsics` | array of number |  | Column-major 3x3 in pixels for the saved image size: fx, 0, 0, 0, fy, 0, cx, cy, 1. |
+| `frames[].lightKelvin` | number |  | ARKit's estimate of the light's colour temperature (K). |
+| `frames[].lightIntensity` | number |  | ARKit's ambient intensity estimate (about 1000 for a well-lit scene). |
+| `frames[].exposureDuration` | number |  | Optional: shutter time (s), written into the imported photo's EXIF for light fitting. |
+| `frames[].iso` | number |  | Optional: ISO. |
+| `frames[].fNumber` | number |  | Optional: aperture f-number. |

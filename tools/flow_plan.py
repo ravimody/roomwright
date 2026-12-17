@@ -36,6 +36,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from measure_common import footprint as item_footprint
 from measure_common import load_catalog
 
+import roomframe
+from roomframe import apply_layout_fixtures
 from roomframe import font as label_font
 
 ap = argparse.ArgumentParser()
@@ -48,6 +50,7 @@ room = json.loads(Path("room.json").read_text())
 cat = load_catalog()
 layout = json.loads(Path(f"layouts/{args.layout}.json").read_text())
 flow = layout.get("flow") or room.get("flow") or {}
+apply_layout_fixtures(room, layout)  # a layout's own fixtures (a proposed fireplace) are obstacles too
 
 
 def footprint(it):
@@ -64,6 +67,11 @@ roomp = Polygon(room["outline"])
 
 
 def fixture_poly(f):
+    if f.get("kind") == "pool":  # water is an obstacle (its margin is check_layout's business)
+        if f.get("poly"):
+            return Polygon(f["poly"])
+        x0, y0, x1, y1 = f["rect"]
+        return Polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
     if f["wall"] in ("north", "south"):
         sgn = -1 if f["wall"] == "north" else 1
         y0, y1 = sorted([f["y"], f["y"] + sgn * f.get("depth", 0.05)])
@@ -73,7 +81,11 @@ def fixture_poly(f):
     return Polygon([(x0, f["y0"]), (x1, f["y0"]), (x1, f["y1"]), (x0, f["y1"])])
 
 
-fixtures = [fixture_poly(f) for f in room.get("fixtures", []) if f.get("z0", 0) < 1.0 and f.get("depth", 0) > 0.05]
+fixtures = [fixture_poly(f) for f in room.get("fixtures", []) if f.get("kind") == "pool" or (f.get("z0", 0) < 1.0 and f.get("depth", 0) > 0.05)]
+if (room.get("ceiling") or {}).get("open"):  # the posts holding up an open-air space's covers
+    for ds in room["ceiling"].get("downstands", []):
+        h = ds.get("postSize", 0.12) / 2
+        fixtures += [Polygon([(x - h, y - h), (x + h, y - h), (x + h, y + h), (x - h, y + h)]) for x, y in ds.get("posts", [])]
 obstacles = unary_union([p for _, p in solid] + fixtures)
 walls = roomp.exterior
 
@@ -141,7 +153,9 @@ HEAD = 64 * SS
 W = int((x1 - x0) * PX)
 F = lambda n: label_font(n * SS)
 small, mid, big, title = F(13), F(15), F(17), F(21)
-ftin = lambda m: f"{m:.2f} m ({m / 0.0254:.0f} in)"
+UNITS = roomframe.display_units(room)
+ftin = lambda m: roomframe.length_label(m, UNITS)
+GSTEP, GLABEL = roomframe.grid_step(UNITS)
 # the key: one entry per path, wrapped to the image width
 key, row, rows = [], 24 * SS, 0
 measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
@@ -215,10 +229,10 @@ def arrow_line(a, b, col, w):
 
 
 dr.polygon([P(*q) for q in room["outline"]], fill=(241, 236, 226))
-for ln in range(int(min(xs) * 2), int(max(xs) * 2) + 1):  # 0.5 m grid
-    dr.line([P(ln / 2, min(ys)), P(ln / 2, max(ys))], fill=(232, 226, 214), width=SS)
-for ln in range(int(min(ys) * 2), int(max(ys) * 2) + 1):
-    dr.line([P(min(xs), ln / 2), P(max(xs), ln / 2)], fill=(232, 226, 214), width=SS)
+for ln in range(math.floor(min(xs) / GSTEP), math.ceil(max(xs) / GSTEP) + 1):  # plan grid
+    dr.line([P(ln * GSTEP, min(ys)), P(ln * GSTEP, max(ys))], fill=(232, 226, 214), width=SS)
+for ln in range(math.floor(min(ys) / GSTEP), math.ceil(max(ys) / GSTEP) + 1):
+    dr.line([P(min(xs), ln * GSTEP), P(max(xs), ln * GSTEP)], fill=(232, 226, 214), width=SS)
 dr.line([P(*q) for q in room["outline"] + [room["outline"][0]]], fill=INK, width=7 * SS, joint="curve")
 for w in room.get("windows", []):
     dr.line([P(*w["a"]), P(*w["b"])], fill=(150, 190, 225), width=7 * SS)
@@ -241,6 +255,9 @@ for dd in room.get("doors", []):
     dr.line([P(hx, hy), P(hx + nx_ * r, hy + ny_ * r)], fill=MUTED, width=3 * SS)
 for fp in fixtures:
     dr.polygon([P(*c) for c in fp.exterior.coords], fill=(222, 216, 204), outline=(150, 145, 136))
+for f in room.get("fixtures", []):  # pools in blue
+    if f.get("kind") == "pool":
+        dr.polygon([P(*c) for c in fixture_poly(f).exterior.coords], fill=(170, 214, 228), outline=(80, 140, 170))
 on_floor = lambda s: s.get("floorLayer") or not (s.get("z") or 0) or hung(s)  # not lamps on tables, vases, wall art
 furn_boxes = []
 for s, pg, _ in sorted(items, key=lambda t: not t[0].get("floorLayer")):  # rugs first
@@ -294,7 +311,7 @@ for r_, path, g in zip(results, flow.get("paths", []), gauges):
 for xy, name, fnt, halo in names:
     dr.text(xy, name, fill=INK, font=fnt, anchor="mm", stroke_width=4 * SS, stroke_fill=halo)
 dr.text((24 * SS, 16 * SS), f'{layout.get("name", args.layout)}: walkways', fill=INK, font=title)
-dr.text((24 * SS, 44 * SS), "the narrowest point of each path, between furniture and walls; 0.5 m grid", fill=MUTED, font=small)
+dr.text((24 * SS, 44 * SS), f"the narrowest point of each path, between furniture and walls; {GLABEL}", fill=MUTED, font=small)
 for lx, rw, txt, r_ in key:
     col = GOOD if r_["ok"] else (CLOSE if r_["minWidth"] and r_["minWidth"] >= r_["target"] - 0.15 else TIGHT)
     ly = H - FOOT + (22 + 26 * rw) * SS

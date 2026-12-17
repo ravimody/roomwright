@@ -3,7 +3,7 @@
 // Prints every issue with the item ids involved; exits 1 if any layout has an error (warnings don't fail).
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { checkLayout, makeSpec, normalizeRoom } from "../editor/src/geom.js";
+import { checkLayout, makeSpec, normalizeRoom, withLayoutFixtures } from "../editor/src/geom.js";
 
 const ROOM = process.env.ROOM || ".";
 const roomFile = resolve(ROOM, "room.json");
@@ -37,8 +37,9 @@ for (const file of process.argv.slice(2)) {
   }
   const issues = [];
   if (!Array.isArray(layout.items)) issues.push({ level: "warn", ids: [], msg: "layout has no items list" });
-  const items = (layout.items ?? []).map((i) => makeSpec(catalog, i, room));
-  issues.push(...checkLayout(items, room));
+  const lroom = withLayoutFixtures(room, layout); // a layout's own fixtures (a proposed fireplace) count too
+  const items = (layout.items ?? []).map((i) => makeSpec(catalog, i, lroom));
+  issues.push(...checkLayout(items, lroom));
   console.log(`\n${layout.name ?? file} (${file}): ${issues.length ? issues.length + " issue(s)" : "clean"}`);
   for (const is of issues) console.log(`  ${is.level.padEnd(5)} ${is.msg}${is.ids.length ? `  [${is.ids.join(", ")}]` : ""}`);
   failed ||= issues.some((i) => i.level === "error");

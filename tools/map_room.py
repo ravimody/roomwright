@@ -5,7 +5,7 @@
 """Automatically map a room from its aligned scan: outline, ceiling levels, openings. Clutter-robust.
 
 Run from inside rooms/<room>/ after align_and_render.py (needs scan/scan_aligned.glb, scan/alignment.json):
-  uv run ../../tools/map_room.py [--seed X Y] [--cell 0.05] [--out renders/map]
+  uv run ../../tools/map_room.py [--seed X Y] [--cell 0.05] [--out renders/map] [--open | --closed]
 
 Writes:
   renders/map/room_draft.json   draft room.json (outline, wallHeight, ceiling, openings, scan transform)
@@ -21,6 +21,10 @@ Strategy:
     moulding): real walls reach that band; bookcases and cabinets don't.
   * Openings are gaps in the mid-height walls; their head is the lowest surface above 1.5 m inside the wall
     thickness (the header).
+  * Open-air spaces (a patio, a deck, a roof terrace: most of the floor has no ceiling over it, or --open): the outline
+    comes from the floor's edge instead, snapped to the inner faces of what stands along it; each edge is classed by
+    the height of the scan just outside it (wall, a low element, or open: room.json `perimeter`), upward hits become
+    covers and holes in the floor with scan far below become pools. The draft has `"ceiling": {"open": true}`.
 """
 
 import argparse
@@ -37,6 +41,9 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--seed", nargs=2, type=float, help="a point inside the room (aligned-scan x y); default: densest ceiling area")
 ap.add_argument("--cell", type=float, default=0.05)
 ap.add_argument("--out", default="renders/map", help="output folder")
+ap.add_argument("--open", action="store_true", help="an open-air space (patio, deck, roof terrace): outline from the floor edge "
+                "(default: detected when most of the floor has no ceiling over it)")
+ap.add_argument("--closed", action="store_true", help="a room with a ceiling, even if the ceiling scanned patchily")
 args = ap.parse_args()
 CELL = args.cell
 OUT = Path(args.out)
@@ -54,6 +61,27 @@ xs = x0 + (np.arange(nx) + 0.5) * CELL
 ys = y0 + (np.arange(ny) + 0.5) * CELL
 to_ij = lambda x, y: (np.floor((np.asarray(x) - x0) / CELL).astype(int), np.floor((np.asarray(y) - y0) / CELL).astype(int))
 
+
+def raster(faces, top=False):
+    """Cells covered by the given faces (a mask over g's faces), filled across each triangle, not just at its centre
+    (a scan's floor triangles can be larger than a cell). top=True: the highest scan point in each cell instead."""
+    out = np.zeros((nx, ny), float if top else bool)
+    tri = g.triangles[faces]
+    k = max(2, int(np.ceil(np.sqrt(area[faces].max() if faces.any() else 0) / (CELL / 2))) + 1)
+    uu, vv = np.meshgrid(np.linspace(0, 1, k), np.linspace(0, 1, k))
+    m = (uu + vv) <= 1
+    uu, vv = uu[m], vv[m]
+    for sub in np.array_split(np.arange(len(tri)), max(1, len(tri) // 20000)):
+        t = tri[sub]
+        px = t[:, None, 0, :] + uu[None, :, None] * (t[:, None, 1, :] - t[:, None, 0, :]) + vv[None, :, None] * (t[:, None, 2, :] - t[:, None, 0, :])
+        i, j = to_ij(px[..., 0].ravel(), px[..., 1].ravel())
+        ok = (i >= 0) & (i < nx) & (j >= 0) & (j < ny)
+        if top:
+            np.maximum.at(out, (i[ok], j[ok]), px[..., 2].ravel()[ok])
+        else:
+            out[i[ok], j[ok]] = True
+    return out
+
 # ---------- 1. ceiling height map (rays straight up from 1.6 m) ----------
 gx, gy = np.meshgrid(xs, ys, indexing="ij")
 org = np.c_[gx.ravel(), gy.ravel(), np.full(gx.size, 1.6)]
@@ -69,6 +97,178 @@ sm = np.convolve(hist, [1, 2, 3, 2, 1], "same")
 peaks = [i for i in range(1, len(sm) - 1) if sm[i] >= sm[i - 1] and sm[i] >= sm[i + 1] and sm[i] > 0.03 * sm.max()]
 levels = sorted({round(edges[i] + 0.01, 2) for i in peaks})
 main_ceiling = round(edges[int(np.argmax(sm))] + 0.01, 2)
+
+
+def map_open_space():
+    """An open-air space (no ceiling over most of it): the outline from the floor's edge, snapped to the inner faces of
+    whatever stands along it; each edge classed from the height of the scan just outside it (house wall, a low element
+    such as a railing, parapet, fence or hedge, or an open edge); covers from what the upward rays hit; pools from
+    holes in the floor with scan far below. Writes the same draft and review image as a room."""
+    import shapely.geometry as sg
+    import shapely.ops as so
+
+    flo = ndimage.binary_closing(raster((n[:, 2] > 0.9) & (np.abs(cen[:, 2]) < 0.08)), iterations=2)
+    lab, nl = ndimage.label(flo)
+    if not nl:
+        sys.exit("no floor found at z = 0: is the scan aligned (align_and_render.py)?")
+    flo = lab == np.argmax(ndimage.sum(flo, lab, range(1, nl + 1))) + 1
+    filled = ndimage.binary_opening(ndimage.binary_fill_holes(flo), iterations=2)
+    # pools: holes in the floor with scan well below it
+    low = cen[:, 2] < -0.3
+    li, lj = to_ij(cen[low, 0], cen[low, 1])
+    okl = (li >= 0) & (li < nx) & (lj >= 0) & (lj < ny)
+    deep = np.zeros((nx, ny), bool)
+    deep[li[okl], lj[okl]] = True
+    holes_l, nh = ndimage.label(filled & ~flo)
+    pools = []
+    for q in range(1, nh + 1):
+        cells = np.argwhere(holes_l == q)
+        if len(cells) * CELL * CELL < 1.0 or not deep[holes_l == q].any():
+            continue
+        (i0, j0), (i1, j1) = cells.min(0), cells.max(0)
+        zs = cen[low & (np.abs(cen[:, 0] - xs[(i0 + i1) // 2]) < 0.5) & (np.abs(cen[:, 1] - ys[(j0 + j1) // 2]) < 0.5), 2]
+        pools.append(([x0 + i0 * CELL, y0 + j0 * CELL, x0 + (i1 + 1) * CELL, y0 + (j1 + 1) * CELL], float(-np.percentile(zs, 10)) if len(zs) else 1.4))
+    boxes = [sg.box(x0 + a * CELL, y0 + b * CELL, x0 + (a + 1) * CELL, y0 + (b + 1) * CELL) for a, b in zip(*np.nonzero(filled))]
+    poly = so.unary_union(boxes)
+    if poly.geom_type == "MultiPolygon":
+        poly = max(poly.geoms, key=lambda p: p.area)
+    pts = [list(p) for p in sg.Polygon(poly.exterior).simplify(CELL * 0.5).exterior.coords[:-1]]
+    if sg.Polygon(pts).exterior.is_ccw is False:
+        pts = pts[::-1]
+    changed = True  # drop jogs shorter than 25 cm (ragged floor edges), keeping the outline rectilinear
+    while changed and len(pts) > 4:
+        changed = False
+        for k in range(len(pts)):
+            a_, b_, c_ = pts[k], pts[(k + 1) % len(pts)], pts[(k + 2) % len(pts)]
+            if abs(a_[0] - b_[0]) + abs(a_[1] - b_[1]) < 0.25:
+                if abs(b_[0] - c_[0]) < 1e-6:
+                    c_[0] = a_[0]
+                else:
+                    c_[1] = a_[1]
+                pts.pop((k + 1) % len(pts))
+                changed = True
+                break
+    res = []
+    for k in range(len(pts)):
+        p_, q_, r_ = pts[k - 1], pts[k], pts[(k + 1) % len(pts)]
+        if not ((abs(p_[0] - q_[0]) < 1e-6 and abs(q_[0] - r_[0]) < 1e-6) or (abs(p_[1] - q_[1]) < 1e-6 and abs(q_[1] - r_[1]) < 1e-6)):
+            res.append(q_)
+    pts = res
+    # snap each edge to the inner face of what stands along it (0.03-2 m up), within 25 cm
+    vf = (np.abs(n[:, 2]) < 0.35) & (cen[:, 2] > 0.03) & (cen[:, 2] < 2.0)
+    vc, vn, va = cen[vf], n[vf], area[vf]
+    N = len(pts)
+    for k in range(N):
+        a_, b_ = pts[k], pts[(k + 1) % N]
+        ax = 1 if abs(a_[1] - b_[1]) < 1e-6 else 0
+        lo_, hi_ = sorted([a_[1 - ax], b_[1 - ax]])
+        c = a_[ax]
+        sel = (np.abs(vn[:, ax]) > 0.85) & (np.abs(vc[:, ax] - c) < 0.25) & (vc[:, 1 - ax] > lo_ + 0.1) & (vc[:, 1 - ax] < hi_ - 0.1)
+        if va[sel].sum() < 0.05:
+            continue
+        hst, e = np.histogram(vc[sel, ax], bins=np.arange(c - 0.25, c + 0.26, 0.01), weights=va[sel])
+        a_[ax] = b_[ax] = round(float(e[np.argmax(hst)] + 0.005), 3)
+    # height of the scan just outside each edge, in 10 cm steps: wall, low element or open
+    top_z = np.maximum(raster(np.ones(len(cen), bool), top=True), 0.0)  # across every face: a fence's thin boards too
+    OX, OY = min(p[0] for p in pts), min(p[1] for p in pts)
+    outline = [[round(p[0] - OX, 3), round(p[1] - OY, 3)] for p in pts]
+    perimeter, wall_h = [], []
+    for k in range(N):
+        a_, b_ = pts[k], pts[(k + 1) % N]
+        L = abs(a_[0] - b_[0]) + abs(a_[1] - b_[1])
+        if L < 0.3:
+            continue
+        ux, uy = (b_[0] - a_[0]) / L, (b_[1] - a_[1]) / L
+        hs = []
+        for tt in np.arange(0.05, L - 0.05, 0.1):
+            best = 0.0
+            for d in np.arange(-0.075, 0.31, CELL / 2):  # from just inside (the inner face sits on the edge line) outwards
+                ii, jj = to_ij(a_[0] + ux * tt + uy * d, a_[1] + uy * tt - ux * d)
+                if 0 <= ii < nx and 0 <= jj < ny:
+                    best = max(best, top_z[ii, jj])
+            hs.append(best)
+        hs = np.array(hs)
+        cls = np.where(hs >= 1.9, 2, np.where(hs >= 0.3, 1, 0))
+        runs, s0 = [], 0
+        for q in range(1, len(cls) + 1):
+            if q == len(cls) or cls[q] != cls[s0]:
+                runs.append((s0, q, int(cls[s0])))
+                s0 = q
+        merged = []  # fold runs under 30 cm into their neighbour (a post, a gap in the scan)
+        for r in runs:
+            if merged and (r[1] - r[0] < 3 or merged[-1][2] == r[2]):
+                merged[-1] = (merged[-1][0], r[1], merged[-1][2])
+            else:
+                merged.append(r)
+        for s_, e_, c in merged:
+            t0_, t1_ = (0.0 if s_ == 0 else 0.05 + s_ * 0.1), (L if e_ == len(cls) else 0.05 + e_ * 0.1)
+            h = float(np.median(hs[s_:e_]))
+            if c == 2:
+                wall_h.append(h)
+                continue
+            pa = [round(a_[0] + ux * t0_ - OX, 2), round(a_[1] + uy * t0_ - OY, 2)]
+            pb = [round(a_[0] + ux * t1_ - OX, 2), round(a_[1] + uy * t1_ - OY, 2)]
+            perimeter.append({"a": pa, "b": pb, "kind": "railing" if c == 1 else "open", **({"height": round(h, 2)} if c == 1 else {}),
+                              "note": "map_room: a low element (railing, glass, parapet, fence or hedge?): check the photos" if c == 1
+                              else "map_room: nothing above 30 cm here (steps, a lawn, or a glass balustrade the scan saw through?)"})
+    # covers: upward rays that hit something over the floor
+    cov = filled & np.isfinite(H) & (H > 1.9) & (H < 6.0)
+    cov = ndimage.binary_opening(cov, iterations=2)
+    labc, nc = ndimage.label(cov)
+    downstands = []
+    for q in range(1, nc + 1):
+        cells = np.argwhere(labc == q)
+        if len(cells) * CELL * CELL < 0.5:
+            continue
+        (i0, j0), (i1, j1) = cells.min(0), cells.max(0)
+        downstands.append({"name": f"Cover {len(downstands) + 1}", "rect": [round(x0 + i0 * CELL - OX, 2), round(y0 + j0 * CELL - OY, 2),
+                                                                         round(x0 + (i1 + 1) * CELL - OX, 2), round(y0 + (j1 + 1) * CELL - OY, 2)],
+                           "z": round(float(np.percentile(H[labc == q], 20)), 2), "note": "map_room: a roof, pergola or sail? set cover and posts"})
+    fixtures = [{"id": f"pool-{k + 1}", "kind": "pool", "rect": [round(r[0] - OX, 2), round(r[1] - OY, 2), round(r[2] - OX, 2), round(r[3] - OY, 2)],
+                 "depth": round(dpt, 2), "note": "map_room: a hole in the floor with scan below it: check the coping and water level"}
+                for k, (r, dpt) in enumerate(pools)]
+    wall_height = round(float(np.median(wall_h)), 2) if wall_h else 2.7
+    alp = Path("scan/alignment.json")
+    al = json.loads(alp.read_text()) if alp.exists() else {"translate": [0.0, 0.0, 0.0], "rotationYDeg": 0.0}
+    tx, ty, tz = al["translate"]
+    draft = {
+        "name": "<Space name>", "units": "meters",
+        "frame": "Origin at SW interior corner. x = east, y = north, z = up. Plan rotation: rot 0 = item front faces south (-y), 90 = east, 180 = north, 270 = west.",
+        "scan": {"file": "scan/scan_raw.glb", "rotationYDeg": al["rotationYDeg"], "position": [round(tx - OX, 4), round(ty, 4), round(tz + OY, 4)],
+                 "alignedOrigin": [round(OX, 3), round(OY, 3)], "note": "Generated by tools/map_room.py (open-air space)"},
+        "outline": outline, "wallHeight": wall_height, "wallThickness": 0.12,
+        "ceiling": {"open": True, "downstands": downstands},
+        "perimeter": perimeter, "doors": [], "windows": [], "fixtures": fixtures, "rules": [], "cameras": {},
+    }
+    (OUT / "room_draft.json").write_text(json.dumps(draft, indent=2) + "\n")
+    PX = 80
+    W, Hh = int(nx * CELL * PX), int(ny * CELL * PX)
+    img = Image.new("RGB", (W, Hh), (245, 245, 245))
+    d = ImageDraw.Draw(img)
+    P = lambda x, y: ((x - x0) * PX, Hh - (y - y0) * PX)
+    for msk, col in ((filled, (225, 210, 185)), (cov, (160, 175, 210)), (top_z >= 1.9, (90, 90, 90))):
+        for a_, b_ in zip(*np.nonzero(msk)):
+            d.rectangle([P(x0 + a_ * CELL, y0 + (b_ + 1) * CELL), P(x0 + (a_ + 1) * CELL, y0 + b_ * CELL)], fill=col)
+    d.line([P(*p) for p in pts] + [P(*pts[0])], fill=(220, 30, 30), width=3)
+    for pe in perimeter:
+        d.line([P(pe["a"][0] + OX, pe["a"][1] + OY), P(pe["b"][0] + OX, pe["b"][1] + OY)], fill=(230, 140, 0) if pe["kind"] == "railing" else (0, 160, 0), width=7)
+    for r, _ in pools:
+        d.rectangle([P(r[0], r[3]), P(r[2], r[1])], outline=(30, 120, 220), width=4)
+    d.text((8, 8), "open-air space: red = outline (floor edge)   orange = low element   green = open edge   dark = walls 1.9 m+   "
+                   "blue = covered   blue box = pool", fill=(0, 0, 0))
+    img.save(OUT / "review.png")
+    print(f"open-air space: {len(outline)}-corner outline, walls {wall_height} m, {len(perimeter)} low or open edge(s), "
+          f"{len(downstands)} cover(s), {len(pools)} pool(s)")
+    print(json.dumps({"outline": outline, "open": True, "perimeter": len(perimeter)}, indent=None))
+
+
+_floor = raster((n[:, 2] > 0.9) & (np.abs(cen[:, 2]) < 0.08))
+covered = float((_floor & np.isfinite(H) & (H > 1.9)).sum() / max(_floor.sum(), 1))
+if args.open or (covered < 0.4 and not args.closed):
+    print(f"only {covered:.0%} of the floor has a ceiling over it: mapping an open-air space (--closed to treat it as a room)"
+          if not args.open else "mapping an open-air space (--open)")
+    map_open_space()
+    sys.exit(0)
 print("ceiling levels (m):", levels, "main:", main_ceiling)
 
 # ---------- 2. header band: vertical surfaces between door-head height and the ceiling ----------

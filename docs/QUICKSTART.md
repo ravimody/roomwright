@@ -11,6 +11,7 @@ Tell the agent how deep to go: **quick** (ideas, about 30 minutes, not scan-veri
 
 ## What to capture
 
+- **A room capture package, if your capture app makes one** (a `.roomwright.zip`: the scan, posed photos and your goals in one file; [PACKAGE.md](PACKAGE.md)). `roomwright import` turns it into a room in seconds.
 - **A scan, if you can.** Best: a phone or tablet with LiDAR and a scanning app that exports GLB. Walk slowly and get the ceiling and every corner. Without LiDAR, a photo-mode (photogrammetry) app works on many phones; it is less accurate and leaves holes on plain walls.
 - **No scan?** Measure each wall, both diagonals, door and window positions and heights, and the ceiling height, with a tape or laser. `roomwright new-room <name>` without a scan creates `rooms/<name>/` from the template; the agent types your measurements into `room.json`. The scan checks are skipped and the report says the model is not scan-verified (details: [COOKBOOK, Without a scan](../COOKBOOK.md#without-a-scan)).
 - **Photos:** 10–20 from the corners and doorways, plus a few with the lights as you use them at night, and close-ups of anything odd.
@@ -25,7 +26,7 @@ uv tool install git+https://github.com/ravimody/roomwright   # the `roomwright` 
 roomwright doctor                                           # checks the above; --full also installs bpy
 ```
 
-The CLI's own commands are `init`, `demo`, `new-room`, `serve`, `list`, `docs` and `doctor`, plus `render-modal` (it runs `modal run tools/render_modal.py`). Every other `roomwright <tool>` runs the matching file in `tools/` from a room folder. Working inside the engine repo instead? Use `uv run ../../tools/<tool_with_underscores>.py` with the same arguments (`.mjs` tools with `node`, `.sh` with `bash`).
+The CLI's own commands are `init`, `demo`, `new-room`, `import`, `serve`, `list`, `docs` and `doctor`, plus `render-modal` (it runs `modal run tools/render_modal.py`). Every other `roomwright <tool>` runs the matching file in `tools/` from a room folder. Working inside the engine repo instead? Use `uv run ../../tools/<tool_with_underscores>.py` with the same arguments (`.mjs` tools with `node`, `.sh` with `bash`).
 
 ## Try the sample household first (optional)
 
@@ -42,9 +43,10 @@ roomwright init my-home && cd my-home        # optional: git init && git lfs ins
 # then fill in HOUSEHOLD.md, or ask the agent to interview you
 roomwright new-room living-room ~/Downloads/scan.glb        # template + align + map + views + furniture draft (~1 min)
 roomwright new-room study                                   # no scan: the template only
+roomwright import ~/Downloads/Kitchen.roomwright.zip         # a room capture package: room.json, layout, scan, photo cameras, brief
 ```
 
-Run `new-room` from the household folder. Put photos in `rooms/<room>/photos/originals/` and notes in the room's `README.md`.
+Run `new-room` and `import` from the household folder. Put photos in `rooms/<room>/photos/originals/` and notes in the room's `README.md`.
 
 ## The loop (from inside `rooms/<room>/`)
 
@@ -58,6 +60,8 @@ Run `new-room` from the household folder. Put photos in `rooms/<room>/photos/ori
 | Check against the scan (when there is one) | `roomwright geometry-check as-scanned` | `renders/geometry_check/`: per-camera depth diff, plan height map, ranked items |
 | Lay out | `roomwright serve`, then the editor in a browser | `layouts/*.json` |
 | Check a layout | `roomwright check-layout layouts/<name>.json`, `roomwright flow-plan <name>` | overlaps, clearances, path widths |
+| Frame a shot | `roomwright frame-shot <layout> --subjects a,b [--from <seat, door or x,y>] [--anchors c] [--compare <today>] --purpose "…"`, then `--write --pick k` | candidate cameras for what the picture must show, scored, with clay drafts in `renders/frame_shot/<name>.png`; the picked one goes into `room.json` `cameras` |
+| Check the cameras | `roomwright view-check <proposal> --compare <today>` | what each view shows, whether a today/proposal pair shows the change, `CHECK` lines |
 | Render | `roomwright render-photoreal <layout> --lighting day --views a,b --samples 16` (`--lighting` takes `day`, `night`, `evening`, `standard` or a scene you named in `room.json`) | `renders/photoreal/<layout>/` |
 | Compare with the scan | `roomwright scan-compare <render folder name> [views]` (a folder name under `renders/photoreal/`, not a path) | `renders/scan_compare/` |
 | Batch | `roomwright render-batch render_sets/report.json` (or `roomwright render-modal --batch …` on cloud GPUs) | many sets |

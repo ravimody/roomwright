@@ -82,6 +82,184 @@
       },
       "description": "Placed items; any catalog key can be overridden per item."
     },
+    "fixtures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fireplace",
+              "niche",
+              "panel",
+              "art",
+              "shelves"
+            ],
+            "description": "Builder: fireplace, niche, panel, art or shelves; omit for a plain box (a TV, a panel box)."
+          },
+          "wall": {
+            "enum": [
+              "north",
+              "south",
+              "east",
+              "west"
+            ],
+            "description": "north/south walls take x0, x1, y; east/west take y0, y1, x."
+          },
+          "x0": {
+            "type": "number"
+          },
+          "x1": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "y0": {
+            "type": "number"
+          },
+          "y1": {
+            "type": "number"
+          },
+          "x": {
+            "type": "number"
+          },
+          "z0": {
+            "type": "number"
+          },
+          "z1": {
+            "type": "number"
+          },
+          "depth": {
+            "type": "number",
+            "description": "How far it stands out from the wall (m)."
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
+          },
+          "note": {
+            "type": "string"
+          },
+          "insert": {
+            "enum": [
+              "gas",
+              "electric",
+              "wood",
+              "none"
+            ],
+            "description": "Fireplace firebox: none (default: an empty firebox), wood (open firebox), gas (frame, louvre and glass over ceramic logs) or electric (the same look: a flame-effect insert, e.g. in a plug-in mantel)."
+          },
+          "fire": {
+            "type": "object",
+            "description": "A fireplace's light when lit: defaults electric 150 lm, gas 300 lm, wood 1000 lm, 1900 K (assumed).",
+            "properties": {
+              "lumens": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Light output in lumens (the bulb's or fixture's rated output)."
+              },
+              "kelvin": {
+                "type": "number",
+                "minimum": 1000,
+                "maximum": 20000,
+                "description": "Colour temperature (K); default 1900 (a flame; assumed)."
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          "screen": {
+            "type": "object",
+            "description": "A screen on the fixture's front face (a TV), lit in scenes that list it in `screens`.",
+            "properties": {
+              "luminance": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Average picture luminance, cd/m\u00b2 (default 150, assumed)."
+              },
+              "hex": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "description": "Average picture colour (default white)."
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          "lights": {
+            "type": "object",
+            "properties": {
+              "lumens": {
+                "type": "number",
+                "minimum": 0,
+                "description": "All of the fixture's accent lights together."
+              },
+              "kelvin": {
+                "type": "number",
+                "minimum": 1000,
+                "maximum": 20000,
+                "description": "Colour temperature (K); default: the room's lights.kelvin, else 2700 (assumed)."
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "description": "Niche: puck lights under the shelves, on in scenes with accents."
+          },
+          "pictureLight": {
+            "type": "object",
+            "properties": {
+              "lumens": {
+                "type": "number",
+                "minimum": 0,
+                "description": "All of the fixture's accent lights together."
+              },
+              "kelvin": {
+                "type": "number",
+                "minimum": 1000,
+                "maximum": 20000,
+                "description": "Colour temperature (K); default: the room's lights.kelvin, else 2700 (assumed)."
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "description": "Art: a picture light over the frame, on in scenes with accents."
+          },
+          "hearthDepth": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Fireplace: depth of the stone hearth in front (m, default 0.45); 0 for none (a mantel that stands on the floor)."
+          },
+          "remove": {
+            "type": "boolean",
+            "description": "Drop the room.json fixture with this id in this layout."
+          },
+          "image": {
+            "type": "string",
+            "description": "Art: a picture file (path from the room folder) shown on the canvas; without it a generic painted landscape."
+          },
+          "mat": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Art: width of the frame and mat border around the picture (m, default 0.05)."
+          }
+        }
+      },
+      "description": "This layout's own wall fixtures (a proposed fireplace, a built-in, art moved): same keys as room.json `fixtures`. An entry whose id matches a room.json fixture replaces it (`remove: true` drops it); any other is added."
+    },
     "listening": {
       "type": "object",
       "required": [
@@ -157,6 +335,83 @@
         }
       },
       "description": "Layout-specific flow paths (as in room.json)."
+    },
+    "materials": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "hex": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "description": "sRGB colour (a paint chip or sampled from a photo); for the floor, the target average colour of its texture, or the floor's colour when texture is \"none\"."
+          },
+          "color": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "Linear RGB, instead of hex."
+          },
+          "roughness": {
+            "type": "number"
+          },
+          "texture": {
+            "type": "string",
+            "description": "Floor: a texture name in shared/pbr (e.g. laminate_floor_02 for wood), or \"none\" for a plain colour (tile, stone, terrazzo, concrete, carpet, tatami); wall: a wallpaper image path in the room."
+          },
+          "note": {
+            "type": "string"
+          },
+          "scale": {
+            "type": "number",
+            "description": "Floor: texture repeats per metre."
+          },
+          "rotationDeg": {
+            "type": "number",
+            "description": "Floor: texture rotation, degrees."
+          },
+          "coat": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Clear coat 0\u20131 (polished or lacquered floors)."
+          },
+          "width": {
+            "type": "number",
+            "description": "Wall: metres per wallpaper repeat."
+          },
+          "wainscot": {
+            "type": "object",
+            "description": "Wall: painted wainscot below the wallpaper.",
+            "properties": {
+              "height": {
+                "type": "number"
+              },
+              "hex": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              }
+            }
+          },
+          "z": {
+            "type": "number",
+            "description": "chairRail: height of the rail (m)."
+          },
+          "height": {
+            "type": "number",
+            "description": "crown: moulding height (m)."
+          },
+          "depth": {
+            "type": "number",
+            "description": "crown: moulding projection from the wall (m)."
+          }
+        }
+      },
+      "description": "Paint or finish options for this layout, merged over room.json `materials` key by key (e.g. `{\"wall\": {\"hex\": \"#b9b29f\"}}`). Same keys as room.json."
     }
   }
 }
